@@ -121,8 +121,12 @@ async function handleRequestModal(interaction) {
 
     if (result.success) {
         const media = result.request?.media || {};
+        const resolvedTitle =
+            media.title ||
+            media.name ||
+            (await overseerr.getMediaTitle(type, tmdbId));
         const mediaTitle =
-            media.title || media.name || `${type === "tv" ? "Series" : "Movie"} ${tmdbId}`;
+            resolvedTitle || `${type === "tv" ? "Series" : "Movie"} ${tmdbId}`;
 
         addPendingNotification(
             userId,
