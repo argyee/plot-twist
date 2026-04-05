@@ -55,7 +55,7 @@ npm install
 
 #### Configure Environment Variables
 
-**Option A: Edit .env file**
+Option A: Edit `.env`
 
 ```bash
 nano .env
@@ -67,12 +67,12 @@ Add production values:
 NODE_ENV=production
 LANGUAGE=en
 DISCORD_TOKEN=your_production_bot_token
-TMDB_API_KEY=your_tmdb_api_key
-MOVIE_FORUM_CHANNEL_ID=your_production_channel_id
-TMDB_IMAGE_BASE_URL=https://image.tmdb.org/t/p/w500
+OVERSEERR_URL=http://your-overseerr-url:5055
+OVERSEERR_API_KEY=your_overseerr_api_key
+LOG_LEVEL=info
 ```
 
-**Option B: Use existing .env** (if already configured)
+Option B: Use existing `.env` (if already configured)
 
 - No changes needed if .env already exists with correct values
 
@@ -86,7 +86,7 @@ mkdir -p data
 
 ### 3. Restart the Bot
 
-#### If using PM2:
+#### If using PM2
 
 ```bash
 # First deployment
@@ -102,7 +102,7 @@ pm2 logs discord-moviebot
 pm2 status
 ```
 
-#### If using npm directly:
+#### If using npm directly
 
 ```bash
 # Stop existing process (Ctrl+C or kill the process)
@@ -110,7 +110,7 @@ pm2 status
 npm start
 ```
 
-#### If using systemd service:
+#### If using systemd service
 
 ```bash
 sudo systemctl restart discord-moviebot
@@ -132,18 +132,19 @@ ps aux | grep node
 
 Look for these success messages in logs:
 
-```
+```text
 ✅ Bot is online as YourBot#1234
 ✅ Slash commands registered successfully!
-📁 Using database: /path/to/data/movies.db
+info: Database path determined
 ✅ Database tables initialized
 ```
 
 Test in Discord:
 
-- Run `/movie` command
-- Try all buttons
-- Check `/mywatchlist`
+- Run `/overseerr status`
+- Run `/request type:movie title:<autocomplete>`
+- Run `/request type:series title:<autocomplete>`
+- Run `/myrequests`
 
 ## Troubleshooting
 
@@ -210,8 +211,10 @@ pm2 restart discord-moviebot
 2. **Use PM2** for process management (auto-restart on crash)
 3. **Monitor logs** regularly: `pm2 logs discord-moviebot`
 4. **Backup database** before major updates:
+
    ```bash
    cp data/movies.db data/movies.db.backup
    ```
+
 5. **Set up log rotation** to prevent disk space issues
 6. **Use a service** like PM2 or systemd for auto-start on server reboot

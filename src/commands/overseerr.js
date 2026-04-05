@@ -95,9 +95,9 @@ async function handleLink(interaction) {
     const identifier = interaction.options.getString("identifier");
 
     // Find Overseerr user by identifier
-    const overseerUser = await overseerr.getUserByIdentifier(identifier);
+    const overseerrUser = await overseerr.getUserByIdentifier(identifier);
 
-    if (!overseerUser) {
+    if (!overseerrUser) {
         return await interaction.editReply({
             content: messages.overseerr.userNotFound(identifier),
         });
@@ -117,9 +117,9 @@ async function handleLink(interaction) {
     // Create link
     const success = linkOverseerAccount(
         targetUser.id,
-        overseerUser.id.toString(),
-        overseerUser.displayName,
-        overseerUser.plexUsername,
+        overseerrUser.id.toString(),
+        overseerrUser.displayName,
+        overseerrUser.plexUsername,
         interaction.user.id
     );
 
@@ -127,15 +127,15 @@ async function handleLink(interaction) {
         await interaction.editReply({
             content: messages.overseerr.linkSuccess(
                 targetUser.tag,
-                overseerUser.displayName || overseerUser.plexUsername
+                overseerrUser.displayName || overseerrUser.plexUsername
             ),
         });
 
         logger.info("Linked Discord user to Overseerr", {
             discordUser: targetUser.tag,
             discordUserId: targetUser.id,
-            overseerrUser: overseerUser.displayName,
-            overseerrUserId: overseerUser.id,
+            overseerrUser: overseerrUser.displayName,
+            overseerrUserId: overseerrUser.id,
         });
     } else {
         await interaction.editReply({

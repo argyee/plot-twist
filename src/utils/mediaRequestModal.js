@@ -1,6 +1,5 @@
 /**
  * Modal Builder Utility
- * Shared modal creation functions for consistent UX
  */
 
 const {
@@ -12,24 +11,20 @@ const {
 const messages = require("../messages");
 
 /**
- * Build request modal for movie quality selection
- * @param {string} movieId - TMDB movie ID
- * @param {string|null} movieTitle - Movie title (optional, for better UX)
- * @param {boolean} isQuickRequest - Whether this is from /request command (vs button)
- * @returns {ModalBuilder} Configured modal
+ * Build request modal for quality selection.
+ * customId format: request_modal_{type}_{tmdbId}  (type = 'movie' | 'tv')
+ *
+ * @param {string} tmdbId - TMDB ID
+ * @param {'movie'|'tv'} type - Media type
+ * @param {string|null} title - Title shown in modal header (optional)
+ * @returns {ModalBuilder}
  */
-function buildRequestModal(movieId, movieTitle = null, isQuickRequest = false) {
-    const customId = isQuickRequest
-        ? `quick_request_modal_${movieId}`
-        : `request_modal_${movieId}`;
+function buildRequestModal(tmdbId, type, title = null) {
+    const customId = `request_modal_${type}_${tmdbId}`;
 
     const modal = new ModalBuilder()
         .setCustomId(customId)
-        .setTitle(
-            movieTitle
-                ? messages.request.modalTitleWithMovie(movieTitle)
-                : messages.request.modalTitle
-        );
+        .setTitle(title ? messages.request.modalTitleWith(title) : messages.request.modalTitle);
 
     const qualityInput = new TextInputBuilder()
         .setCustomId("quality")

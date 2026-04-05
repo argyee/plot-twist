@@ -3,19 +3,14 @@
  * Routes all Discord interactions to appropriate handlers
  */
 
-const handleMovieCommand = require("../commands/movie");
-const handleWatchlistCommand = require("../commands/mywatchlist");
-const handleBullyCommand = require("../commands/bully");
 const handleOverseerrCommand = require("../commands/overseerr");
 const handleMyRequestsCommand = require("../commands/myrequests");
 const handleRequestCommand = require("../commands/request");
 const handleAutocomplete = require("../handlers/autocomplete");
 const handleButtonInteraction = require("../handlers/buttons/index");
-const {
-    handleRequestModal,
-    handleQuickRequestModal,
-} = require("../handlers/buttons/request");
+const {handleRequestModal} = require("../handlers/buttons/request");
 const messages = require("../messages");
+const logger = require("../utils/logger");
 
 /**
  * Handle all interaction events
@@ -34,13 +29,7 @@ module.exports = async (client, interaction) => {
         if (interaction.isChatInputCommand()) {
             const {commandName} = interaction;
 
-            if (commandName === "movie") {
-                await handleMovieCommand(interaction, client);
-            } else if (commandName === "mywatchlist") {
-                await handleWatchlistCommand(interaction);
-            } else if (commandName === "bully") {
-                await handleBullyCommand(interaction);
-            } else if (commandName === "overseerr") {
+            if (commandName === "overseerr") {
                 await handleOverseerrCommand.execute(interaction);
             } else if (commandName === "myrequests") {
                 await handleMyRequestsCommand.execute(interaction);
@@ -60,8 +49,6 @@ module.exports = async (client, interaction) => {
         if (interaction.isModalSubmit()) {
             if (interaction.customId.startsWith("request_modal_")) {
                 await handleRequestModal(interaction);
-            } else if (interaction.customId.startsWith("quick_request_modal_")) {
-                await handleQuickRequestModal(interaction);
             }
             return;
         }

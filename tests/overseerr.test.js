@@ -183,6 +183,60 @@ describe("Overseerr Service", () => {
         });
     });
 
+    describe("search", () => {
+        test("returns filtered movie results", async () => {
+            mockAxiosInstance.get.mockResolvedValue({
+                data: {
+                    results: [
+                        {id: 1, mediaType: "movie", title: "Fight Club"},
+                        {id: 2, mediaType: "tv", name: "Breaking Bad"},
+                        {id: 3, mediaType: "person", name: "Actor"},
+                    ],
+                },
+            });
+
+            const result = await overseerr.search("fight", "movie");
+
+            expect(mockAxiosInstance.get).toHaveBeenCalledWith("/api/v1/search?query=fight");
+            expect(result).toHaveLength(1);
+            expect(result[0].mediaType).toBe("movie");
+        });
+    });
+
+    describe("getTvStatus", () => {
+        test("returns available=true for tv status 4", async () => {
+            mockAxiosInstance.get.mockResolvedValue({
+                data: {
+                    mediaInfo: {
+                        status: 4,
+                        status4k: 0,
+                    },
+                },
+            });
+
+            const result = await overseerr.getTvStatus("1396");
+
+            expect(mockAxiosInstance.get).toHaveBeenCalledWith("/api/v1/tv/1396");
+            expect(result.available).toBe(true);
+            expect(result.requested).toBe(false);
+        });
+    });
+
+    describe("getMediaTitle", () => {
+        test("returns movie title from movie endpoint", async () => {
+            mockAxiosInstance.get.mockResolvedValue({
+                data: {
+                    title: "Companion",
+                },
+            });
+
+            const result = await overseerr.getMediaTitle("movie", "1054867");
+
+            expect(mockAxiosInstance.get).toHaveBeenCalledWith("/api/v1/movie/1054867");
+            expect(result).toBe("Companion");
+        });
+    });
+
     describe("createMovieRequest", () => {
         test("should create a movie request successfully", async () => {
             mockAxiosInstance.post.mockResolvedValue({
@@ -293,6 +347,30 @@ describe("Overseerr Service", () => {
         });
     });
 
+    describe("createTvRequest", () => {
+        test("creates a tv request successfully", async () => {
+            mockAxiosInstance.post.mockResolvedValue({
+                data: {
+                    id: 321,
+                    mediaId: 1396,
+                    is4k: false,
+                },
+            });
+
+            const result = await overseerr.createTvRequest("1396", "10", false);
+
+            expect(mockAxiosInstance.post).toHaveBeenCalledWith("/api/v1/request", {
+                mediaType: "tv",
+                mediaId: 1396,
+                is4k: false,
+                userId: 10,
+                seasons: "all",
+            });
+            expect(result.success).toBe(true);
+            expect(result.requestId).toBe(321);
+        });
+    });
+
     describe("getUserRequests", () => {
         test("should fetch user requests successfully", async () => {
             const mockRequests = [
@@ -371,6 +449,25 @@ describe("Overseerr Service", () => {
 
             expect(result.success).toBe(false);
             expect(result.error).toBe("Failed to delete request");
+        });
+    });
+
+    describe("getRequestById", () => {
+        test("returns request object for valid id", async () => {
+            const request = {id: 1001, status: 2, media: {status: 3}};
+            mockAxiosInstance.get.mockResolvedValue({data: request});
+
+            const result = await overseerr.getRequestById("1001");
+
+            expect(mockAxiosInstance.get).toHaveBeenCalledWith("/api/v1/request/1001");
+            expect(result).toEqual(request);
+        });
+
+        test("returns null on 404", async () => {
+            mockAxiosInstance.get.mockRejectedValue({response: {status: 404}});
+
+            const result = await overseerr.getRequestById("9999");
+            expect(result).toBeNull();
         });
     });
 

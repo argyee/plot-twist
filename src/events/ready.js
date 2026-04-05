@@ -5,7 +5,6 @@
 
 const {ActivityType} = require("discord.js");
 const {registerCommands} = require("../utils/commandRegistration");
-const {initializeBullyingClient} = require("../services/bullying");
 const logger = require("../utils/logger");
 
 /**
@@ -16,12 +15,8 @@ module.exports = async (client) => {
     logger.success(`Bot is online as ${client.user.tag}`);
     await registerCommands(client);
 
-    // Initialize bullying service with client reference
-    initializeBullyingClient(client);
-
-    // Set initial bot presence
     client.user.setPresence({
-        activities: [{name: "Movie Nerd", type: ActivityType.Custom}],
+        activities: [{name: "Plex Requests", type: ActivityType.Custom}],
         status: "online",
     });
 };

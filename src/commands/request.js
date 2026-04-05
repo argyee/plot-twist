@@ -1,6 +1,6 @@
 /**
  * Request Command
- * Quick movie request to Overseerr without creating a forum post
+ * Quick movie/series request to Overseerr
  */
 
 const {
@@ -9,7 +9,6 @@ const {
 } = require("discord.js");
 const overseerr = require("../services/overseerr");
 const {getOverseerLink} = require("../services/database");
-const {getMovieDetails} = require("../services/tmdb");
 const {buildRequestModal} = require("../utils/mediaRequestModal");
 const messages = require("../messages");
 const logger = require("../utils/logger");
@@ -18,6 +17,22 @@ module.exports = {
     data: new SlashCommandBuilder()
         .setName("request")
         .setDescription(messages.commandRequestDescription)
+        .addStringOption((option) =>
+            option
+                .setName("type")
+                .setDescription(messages.request.typeLabel)
+                .setRequired(true)
+                .addChoices(
+                    {
+                        name: messages.request.typeMovie,
+                        value: "movie",
+                    },
+                    {
+                        name: messages.request.typeSeries,
+                        value: "series",
+                    }
+                )
+        )
         .addStringOption((option) =>
             option
                 .setName("title")
@@ -61,45 +76,43 @@ module.exports = {
             });
         }
 
-        const movieId = interaction.options.getString("title");
+        const selectedType = interaction.options.getString("type");
+        const selectedTitle = interaction.options.getString("title");
+        const [valueType, valueId] = selectedTitle.includes(":")
+            ? selectedTitle.split(":")
+            : [selectedType === "series" ? "tv" : "movie", selectedTitle];
 
-        logger.debug("Processing movie request", {
-            movieId,
+        const mediaType = valueType === "tv" ? "tv" : "movie";
+        const tmdbId = valueId;
+
+        logger.debug("Processing media request", {
+            selectedType,
+            mediaType,
+            tmdbId,
             userId: interaction.user.id,
             user: interaction.user.tag,
-            overseerUserId: link.overseerr_user_id,
+            overseerrUserId: link.overseerr_user_id,
         });
 
-        // Get movie details for better UX
-        const movie = await getMovieDetails(movieId);
-        if (!movie) {
-            logger.warn("Movie not found for request", {
-                movieId,
-                userId: interaction.user.id,
-            });
-            return await interaction.reply({
-                content: messages.movieNotFound,
-                ephemeral: true,
-            });
-        }
-
         // Check current status
-        const status = await overseerr.getMovieStatus(movieId);
+        const status =
+            mediaType === "tv"
+                ? await overseerr.getTvStatus(tmdbId)
+                : await overseerr.getMovieStatus(tmdbId);
 
-        logger.debug("Movie status checked for request", {
-            movieId,
-            movieTitle: movie.title,
+        logger.debug("Media status checked for request", {
+            tmdbId,
+            mediaType,
             available: status.available,
             requested: status.requested,
             processing: status.processing,
             userId: interaction.user.id,
         });
 
-        // If already available, inform user
         if (status.available) {
-            logger.info("Request blocked - movie already available", {
-                movieId,
-                movieTitle: movie.title,
+            logger.info("Request blocked - media already available", {
+                tmdbId,
+                mediaType,
                 userId: interaction.user.id,
             });
             return await interaction.reply({
@@ -108,11 +121,10 @@ module.exports = {
             });
         }
 
-        // If already requested, inform user
         if (status.requested || status.processing) {
-            logger.info("Request blocked - movie already requested", {
-                movieId,
-                movieTitle: movie.title,
+            logger.info("Request blocked - media already requested", {
+                tmdbId,
+                mediaType,
                 userId: interaction.user.id,
             });
             return await interaction.reply({
@@ -121,13 +133,15 @@ module.exports = {
             });
         }
 
-        // Show 4K quality selection modal
+        const modalTitle = selectedTitle.includes(":") ? null : selectedTitle;
+
         logger.debug("Showing request modal", {
-            movieId,
-            movieTitle: movie.title,
+            tmdbId,
+            mediaType,
+            title: modalTitle,
             userId: interaction.user.id,
         });
-        const modal = buildRequestModal(movieId, movie.title, true);
+        const modal = buildRequestModal(tmdbId, mediaType, modalTitle);
         await interaction.showModal(modal);
     },
 };

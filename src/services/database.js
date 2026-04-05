@@ -5,23 +5,24 @@ const fs = require("fs");
 const logger = require("../utils/logger");
 
 // Determine database path based on NODE_ENV
-// Store database files in data/ directory at project root
 let dbPath;
 if (process.env.NODE_ENV === "production") {
     dbPath = path.join(__dirname, "..", "..", "data", "movies.db");
 } else if (process.env.NODE_ENV === "test") {
-    dbPath = ":memory:"; // Use in-memory database for tests (faster, no cleanup needed)
+    dbPath = ":memory:";
 } else {
     dbPath = path.join(__dirname, "..", "..", "data", "movies_dev.db");
 }
 
 logger.info("Database path determined", {dbPath, nodeEnv: process.env.NODE_ENV});
 
-// Ensure data directory exists
-const dataDir = path.dirname(dbPath);
-if (!fs.existsSync(dataDir)) {
-    logger.info("Creating data directory", {dataDir});
-    fs.mkdirSync(dataDir, {recursive: true});
+// Ensure data directory exists (not needed for :memory:)
+if (dbPath !== ":memory:") {
+    const dataDir = path.dirname(dbPath);
+    if (!fs.existsSync(dataDir)) {
+        logger.info("Creating data directory", {dataDir});
+        fs.mkdirSync(dataDir, {recursive: true});
+    }
 }
 
 // Initialize database
@@ -32,351 +33,117 @@ db.pragma("journal_mode = WAL");
 
 // Create tables
 function initDatabase() {
-    // User watchlist table
-    db.exec(`
-        CREATE TABLE IF NOT EXISTS watchlist
-        (
-            id
-            INTEGER
-            PRIMARY
-            KEY
-            AUTOINCREMENT,
-            user_id
-            TEXT
-            NOT
-            NULL,
-            movie_id
-            TEXT
-            NOT
-            NULL,
-            movie_title
-            TEXT
-            NOT
-            NULL,
-            movie_year
-            TEXT,
-            status
-            TEXT
-            NOT
-            NULL
-            CHECK (
-            status
-            IN
-        (
-            'watched',
-            'want_to_watch'
-        )),
-            added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE
-        (
-            user_id,
-            movie_id,
-            status
-        )
-            )
-    `);
-
-    // Watch party table
-    db.exec(`
-        CREATE TABLE IF NOT EXISTS watch_parties
-        (
-            id
-            INTEGER
-            PRIMARY
-            KEY
-            AUTOINCREMENT,
-            movie_id
-            TEXT
-            NOT
-            NULL
-            UNIQUE,
-            message_id
-            TEXT
-            NOT
-            NULL,
-            thread_id
-            TEXT,
-            event_id
-            TEXT,
-            organized_by
-            TEXT
-            NOT
-            NULL,
-            organized_at
-            DATETIME
-            DEFAULT
-            CURRENT_TIMESTAMP,
-            event_date
-            DATETIME,
-            completed
-            BOOLEAN
-            DEFAULT
-            0
-        )
-    `);
-
     // Overseerr account linking table
     db.exec(`
         CREATE TABLE IF NOT EXISTS overseerr_links
         (
-            id
-            INTEGER
-            PRIMARY
-            KEY
-            AUTOINCREMENT,
-            discord_user_id
-            TEXT
-            UNIQUE
-            NOT
-            NULL,
-            overseerr_user_id
-            TEXT
-            NOT
-            NULL,
-            overseerr_username
-            TEXT,
-            plex_username
-            TEXT,
-            linked_at
-            DATETIME
-            DEFAULT
-            CURRENT_TIMESTAMP,
-            linked_by
-            TEXT
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            discord_user_id TEXT UNIQUE NOT NULL,
+            overseerr_user_id TEXT NOT NULL,
+            overseerr_username TEXT,
+            plex_username TEXT,
+            linked_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            linked_by TEXT
+        )
+    `);
+
+    // Pending notifications table — tracks requests awaiting DM on availability
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS pending_notifications
+        (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            discord_user_id TEXT NOT NULL,
+            request_id TEXT NOT NULL UNIQUE,
+            tmdb_id TEXT NOT NULL,
+            media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'tv')),
+            title TEXT NOT NULL,
+            is4k INTEGER DEFAULT 0,
+            added_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     `);
 
     logger.success("Database tables initialized");
 }
 
-// Add movie to user's watchlist
-function addToWatchlist(userId, movieId, movieTitle, movieYear, status) {
+// ─── Overseerr Links ─────────────────────────────────────────────────────────
+
+function linkOverseerAccount(discordUserId, overseerrUserId, overseerrUsername, plexUsername, linkedBy) {
     const stmt = db.prepare(`
-        INSERT
-        OR IGNORE INTO watchlist (user_id, movie_id, movie_title, movie_year, status)
-    VALUES (?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO overseerr_links
+            (discord_user_id, overseerr_user_id, overseerr_username, plex_username, linked_by)
+        VALUES (?, ?, ?, ?, ?)
     `);
 
-    const result = stmt.run(userId, movieId, movieTitle, movieYear, status);
-    const wasAdded = result.changes > 0;
-
-    logger.debug("Add to watchlist", {
-        userId,
-        movieId,
-        movieTitle,
-        status,
-        wasAdded,
-    });
-
-    return wasAdded; // Returns true if new entry was added
-}
-
-// Remove movie from user's watchlist
-function removeFromWatchlist(userId, movieId, status) {
-    const stmt = db.prepare(`
-        DELETE
-        FROM watchlist
-        WHERE user_id = ?
-          AND movie_id = ?
-          AND status = ?
-    `);
-
-    const result = stmt.run(userId, movieId, status);
-    const wasRemoved = result.changes > 0;
-
-    logger.debug("Remove from watchlist", {
-        userId,
-        movieId,
-        status,
-        wasRemoved,
-    });
-
-    return wasRemoved;
-}
-
-// Check if movie is in user's watchlist
-function isInWatchlist(userId, movieId, status) {
-    const stmt = db.prepare(`
-        SELECT COUNT(*) as count
-        FROM watchlist
-        WHERE user_id = ? AND movie_id = ? AND status = ?
-    `);
-
-    const result = stmt.get(userId, movieId, status);
-    return result.count > 0;
-}
-
-// Get user's watchlist by status
-function getUserWatchlist(userId, status) {
-    const stmt = db.prepare(`
-        SELECT movie_id, movie_title, movie_year, added_at
-        FROM watchlist
-        WHERE user_id = ?
-          AND status = ?
-        ORDER BY added_at DESC
-    `);
-
-    const results = stmt.all(userId, status);
-
-    logger.debug("Get user watchlist", {
-        userId,
-        status,
-        count: results.length,
-    });
-
-    return results;
-}
-
-// Get all movies user has interacted with
-function getUserMovies(userId) {
-    const stmt = db.prepare(`
-        SELECT movie_id, movie_title, movie_year, status, added_at
-        FROM watchlist
-        WHERE user_id = ?
-        ORDER BY added_at DESC
-    `);
-
-    return stmt.all(userId);
-}
-
-// Get count of users who marked a movie with specific status
-function getMovieStatusCount(movieId, status) {
-    const stmt = db.prepare(`
-        SELECT COUNT(*) as count
-        FROM watchlist
-        WHERE movie_id = ? AND status = ?
-    `);
-
-    const result = stmt.get(movieId, status);
-    return result.count;
-}
-
-// Check if watch party already exists for a movie
-function watchPartyExists(movieId) {
-    const stmt = db.prepare(`
-        SELECT COUNT(*) as count
-        FROM watch_parties
-        WHERE movie_id = ? AND completed = 0
-    `);
-
-    const result = stmt.get(movieId);
-    return result.count > 0;
-}
-
-// Create a watch party
-function createWatchParty(movieId, messageId, organizedBy) {
-    const stmt = db.prepare(`
-        INSERT INTO watch_parties (movie_id, message_id, organized_by)
-        VALUES (?, ?, ?)
-    `);
-
-    const result = stmt.run(movieId, messageId, organizedBy);
-    return result.lastInsertRowid;
-}
-
-// Update watch party with thread and event IDs
-function updateWatchParty(movieId, threadId, eventId) {
-    const stmt = db.prepare(`
-        UPDATE watch_parties
-        SET thread_id = ?,
-            event_id  = ?
-        WHERE movie_id = ?
-    `);
-
-    return stmt.run(threadId, eventId, movieId);
-}
-
-// Get users who want to watch a specific movie
-function getUsersWantingToWatch(movieId) {
-    const stmt = db.prepare(`
-        SELECT user_id, movie_title, movie_year
-        FROM watchlist
-        WHERE movie_id = ?
-          AND status = 'want_to_watch'
-    `);
-
-    return stmt.all(movieId);
-}
-
-// Link Discord user to Overseerr account
-function linkOverseerAccount(
-    discordUserId,
-    overseerUserId,
-    overseerUsername,
-    plexUsername,
-    linkedBy
-) {
-    const stmt = db.prepare(`
-        INSERT
-        OR REPLACE INTO overseerr_links
-    (discord_user_id, overseerr_user_id, overseerr_username, plex_username, linked_by)
-    VALUES (?, ?, ?, ?, ?)
-    `);
-
-    const result = stmt.run(
-        discordUserId,
-        overseerUserId,
-        overseerUsername,
-        plexUsername,
-        linkedBy
-    );
+    const result = stmt.run(discordUserId, overseerrUserId, overseerrUsername, plexUsername, linkedBy);
     const wasLinked = result.changes > 0;
 
     logger.debug("Link Overseerr account", {
         discordUserId,
-        overseerUserId,
-        overseerUsername,
-        plexUsername,
+        overseerrUserId,
+        overseerrUsername,
         wasLinked,
     });
 
     return wasLinked;
 }
 
-// Get Overseerr link for Discord user
 function getOverseerLink(discordUserId) {
-    const stmt = db.prepare(`
-        SELECT *
-        FROM overseerr_links
-        WHERE discord_user_id = ?
-    `);
-
+    const stmt = db.prepare(`SELECT * FROM overseerr_links WHERE discord_user_id = ?`);
     return stmt.get(discordUserId) || null;
 }
 
-// Remove Overseerr link
 function unlinkOverseerAccount(discordUserId) {
     try {
-        const stmt = db.prepare(`
-            DELETE
-            FROM overseerr_links
-            WHERE discord_user_id = ?
-        `);
-
+        const stmt = db.prepare(`DELETE FROM overseerr_links WHERE discord_user_id = ?`);
         stmt.run(discordUserId);
-
         logger.debug("Unlink Overseerr account", {discordUserId});
-
         return true;
     } catch (error) {
         logger.error("Error unlinking Overseerr account", {
             error: error.message,
-            stack: error.stack,
             discordUserId,
         });
         return false;
     }
 }
 
-// Get all Overseerr links
 function getAllOverseerLinks() {
-    const stmt = db.prepare(`
-        SELECT *
-        FROM overseerr_links
-        ORDER BY linked_at DESC
-    `);
-
+    const stmt = db.prepare(`SELECT * FROM overseerr_links ORDER BY linked_at DESC`);
     return stmt.all();
+}
+
+// ─── Pending Notifications ────────────────────────────────────────────────────
+
+/**
+ * Track a new request for DM notification when it becomes available
+ */
+function addPendingNotification(discordUserId, requestId, tmdbId, mediaType, title, is4k) {
+    const stmt = db.prepare(`
+        INSERT OR IGNORE INTO pending_notifications
+            (discord_user_id, request_id, tmdb_id, media_type, title, is4k)
+        VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    const result = stmt.run(discordUserId, requestId.toString(), tmdbId.toString(), mediaType, title, is4k ? 1 : 0);
+
+    logger.debug("Added pending notification", {discordUserId, requestId, title, mediaType});
+    return result.changes > 0;
+}
+
+/**
+ * Get all pending notifications (for polling loop)
+ */
+function getAllPendingNotifications() {
+    const stmt = db.prepare(`SELECT * FROM pending_notifications ORDER BY added_at ASC`);
+    return stmt.all();
+}
+
+/**
+ * Remove a pending notification after DM is sent
+ */
+function removePendingNotification(requestId) {
+    const stmt = db.prepare(`DELETE FROM pending_notifications WHERE request_id = ?`);
+    const result = stmt.run(requestId.toString());
+    return result.changes > 0;
 }
 
 // Initialize database on load
@@ -384,18 +151,12 @@ initDatabase();
 
 module.exports = {
     db,
-    addToWatchlist,
-    removeFromWatchlist,
-    isInWatchlist,
-    getUserWatchlist,
-    getUserMovies,
-    getMovieStatusCount,
-    watchPartyExists,
-    createWatchParty,
-    updateWatchParty,
-    getUsersWantingToWatch,
     linkOverseerAccount,
     getOverseerLink,
     unlinkOverseerAccount,
     getAllOverseerLinks,
+    addPendingNotification,
+    getAllPendingNotifications,
+    removePendingNotification,
 };
+

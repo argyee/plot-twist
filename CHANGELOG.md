@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-04-01
+
+### Added
+
+- Unified movie + series request flow via `/request` with required `type` option
+- Overseerr search-based autocomplete with live availability badges
+- TV request support (`mediaType: tv`, all seasons)
+- Cancel buttons for pending items in `/myrequests`
+- Pending notification tracking table (`pending_notifications`) in SQLite
+- Background polling + DM notifications when requested media becomes available
+
+### Changed
+
+- Simplified interaction routing to only active commands and handlers
+- Reworked request modal format to `request_modal_{type}_{tmdbId}`
+- Replaced TMDB-dependent request path with Overseerr-first flow
+- Updated message catalogs (`en` / `el`) for the simplified feature set
+- Rewrote tests for database notifications and request modal format
+- Updated README to reflect Plex-request-only architecture
+
+### Removed
+
+- Movie forum post creation flow and related button handlers
+- Watchlist and watch party features
+- Bullying command and service
+- TMDB service usage for request command flow
+
 ## [1.2.0] - 2025-11-03
 
 ### Added
@@ -134,7 +161,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated button builder logic to accommodate Overseerr status
 - Movie posts now show availability status in embed footer when Overseerr is configured
 - Commented out verbose debug logs (prepared for future logging utility)
-- Improved database function return types (getOverseerLink returns null, unlinkOverseerAccount returns true)
+- Improved database function return types (`getOverseerLink` returns null, `unlinkOverseerAccount` returns true)
 
 ## [1.1.2] - 2025-10-30
 
