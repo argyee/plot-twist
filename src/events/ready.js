@@ -5,6 +5,7 @@
 
 const {ActivityType} = require("discord.js");
 const {registerCommands} = require("../utils/commandRegistration");
+const {logQualityProfileMappingConfig} = require("../services/overseerr");
 const logger = require("../utils/logger");
 
 /**
@@ -13,6 +14,7 @@ const logger = require("../utils/logger");
  */
 module.exports = async (client) => {
     logger.success(`Bot is online as ${client.user.tag}`);
+    logQualityProfileMappingConfig();
     await registerCommands(client);
 
     client.user.setPresence({

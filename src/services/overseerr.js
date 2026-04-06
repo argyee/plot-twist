@@ -21,6 +21,84 @@ const logger = require("../utils/logger");
 
 const OVERSEERR_URL = process.env.OVERSEERR_URL;
 const OVERSEERR_API_KEY = process.env.OVERSEERR_API_KEY;
+const OVERSEERR_USE_QUALITY_PROFILE_MAPPING =
+    process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING === "true";
+const OVERSEERR_1080P_PROFILE_ID = parseOptionalInt(
+    process.env.OVERSEERR_1080P_PROFILE_ID
+);
+const OVERSEERR_4K_PROFILE_ID = parseOptionalInt(
+    process.env.OVERSEERR_4K_PROFILE_ID
+);
+
+function logQualityProfileMappingConfig() {
+    const mappingEnabled = OVERSEERR_USE_QUALITY_PROFILE_MAPPING;
+    const has1080pProfile = OVERSEERR_1080P_PROFILE_ID !== null;
+    const has4kProfile = OVERSEERR_4K_PROFILE_ID !== null;
+
+    logger.info("Quality profile mapping configuration", {
+        mappingEnabled,
+        profile1080pId: OVERSEERR_1080P_PROFILE_ID,
+        profile4kId: OVERSEERR_4K_PROFILE_ID,
+    });
+
+    if (mappingEnabled && (!has1080pProfile || !has4kProfile)) {
+        logger.warn("Quality profile mapping is enabled but profile IDs are incomplete", {
+            has1080pProfile,
+            has4kProfile,
+        });
+    }
+}
+
+function parseOptionalInt(value) {
+    if (value === undefined || value === null || value === "") {
+        return null;
+    }
+
+    const parsed = Number.parseInt(value, 10);
+    return Number.isNaN(parsed) ? null : parsed;
+}
+
+function buildRequestPayload(mediaType, tmdbId, overseerrUserId, is4k, selectedProfileId = null) {
+    const payload = {
+        mediaType,
+        mediaId: parseInt(tmdbId),
+        userId: parseInt(overseerrUserId),
+    };
+
+    if (mediaType === "tv") {
+        payload.seasons = "all";
+    }
+
+    if (selectedProfileId !== null && selectedProfileId !== undefined && selectedProfileId !== "") {
+        payload.is4k = false;
+        payload.profileId = parseInt(selectedProfileId);
+        return payload;
+    }
+
+    if (OVERSEERR_USE_QUALITY_PROFILE_MAPPING) {
+        const profileId = is4k ? OVERSEERR_4K_PROFILE_ID : OVERSEERR_1080P_PROFILE_ID;
+
+        if (profileId === null) {
+            return {
+                success: false,
+                error: is4k
+                    ? "OVERSEERR_4K_PROFILE_ID is required when OVERSEERR_USE_QUALITY_PROFILE_MAPPING=true"
+                    : "OVERSEERR_1080P_PROFILE_ID is required when OVERSEERR_USE_QUALITY_PROFILE_MAPPING=true",
+            };
+        }
+
+        payload.is4k = false;
+        payload.profileId = profileId;
+        return payload;
+    }
+
+    if (!is4k) {
+        payload.is4k = false;
+        return payload;
+    }
+    payload.is4k = true;
+    return payload;
+}
 
 // Check if Overseerr is configured
 const isConfigured = () => {
@@ -88,9 +166,10 @@ async function getMovieStatus(tmdbId) {
  * @param {string} tmdbId - TMDB movie ID
  * @param {string} overseerrUserId - Overseerr user ID
  * @param {boolean} is4k - Whether to request 4K quality
+ * @param {number|string|null} selectedProfileId - Optional profile ID override
  * @returns {Promise<Object>} Request result
  */
-async function createMovieRequest(tmdbId, overseerrUserId, is4k = false) {
+async function createMovieRequest(tmdbId, overseerrUserId, is4k = false, selectedProfileId = null) {
     if (!api) {
         return {
             success: false,
@@ -98,18 +177,37 @@ async function createMovieRequest(tmdbId, overseerrUserId, is4k = false) {
         };
     }
 
+    let payload = null;
+
     try {
-        const response = await api.post("/api/v1/request", {
-            mediaType: "movie",
-            mediaId: parseInt(tmdbId),
-            is4k: is4k,
-            userId: parseInt(overseerrUserId),
-        });
+        payload = buildRequestPayload(
+            "movie",
+            tmdbId,
+            overseerrUserId,
+            is4k,
+            selectedProfileId
+        );
+
+        if (payload.error) {
+            return {
+                success: false,
+                error: payload.error,
+            };
+        }
+
+        const requestedQuality = is4k ? "4k" : "1080p";
+        const mappingEnabled = OVERSEERR_USE_QUALITY_PROFILE_MAPPING;
+        const appliedProfileId = payload.profileId ?? null;
+
+        const response = await api.post("/api/v1/request", payload);
 
         logger.info("Movie request created in Overseerr", {
             tmdbId,
             overseerrUserId,
             is4k,
+            requestedQuality,
+            mappingEnabled,
+            appliedProfileId,
             requestId: response.data.id,
         });
 
@@ -123,6 +221,9 @@ async function createMovieRequest(tmdbId, overseerrUserId, is4k = false) {
             tmdbId,
             overseerrUserId,
             is4k,
+            requestedQuality: is4k ? "4k" : "1080p",
+            mappingEnabled: OVERSEERR_USE_QUALITY_PROFILE_MAPPING,
+            appliedProfileId: payload?.profileId ?? null,
             error: error.message,
             status: error.response?.status,
         });
@@ -426,26 +527,45 @@ async function getMediaTitle(mediaType, tmdbId) {
  * @param {string|number} tmdbId - TMDB TV show ID
  * @param {string|number} overseerrUserId - Overseerr user ID
  * @param {boolean} is4k - Whether to request 4K quality
+ * @param {number|string|null} selectedProfileId - Optional profile ID override
  * @returns {Promise<Object>} Request result
  */
-async function createTvRequest(tmdbId, overseerrUserId, is4k = false) {
+async function createTvRequest(tmdbId, overseerrUserId, is4k = false, selectedProfileId = null) {
     if (!api) {
         return {success: false, error: "Overseerr is not configured"};
     }
 
+    let payload = null;
+
     try {
-        const response = await api.post("/api/v1/request", {
-            mediaType: "tv",
-            mediaId: parseInt(tmdbId),
+        payload = buildRequestPayload(
+            "tv",
+            tmdbId,
+            overseerrUserId,
             is4k,
-            userId: parseInt(overseerrUserId),
-            seasons: "all",
-        });
+            selectedProfileId
+        );
+
+        if (payload.error) {
+            return {
+                success: false,
+                error: payload.error,
+            };
+        }
+
+        const requestedQuality = is4k ? "4k" : "1080p";
+        const mappingEnabled = OVERSEERR_USE_QUALITY_PROFILE_MAPPING;
+        const appliedProfileId = payload.profileId ?? null;
+
+        const response = await api.post("/api/v1/request", payload);
 
         logger.info("TV request created in Overseerr", {
             tmdbId,
             overseerrUserId,
             is4k,
+            requestedQuality,
+            mappingEnabled,
+            appliedProfileId,
             requestId: response.data.id,
         });
 
@@ -459,6 +579,9 @@ async function createTvRequest(tmdbId, overseerrUserId, is4k = false) {
             tmdbId,
             overseerrUserId,
             is4k,
+            requestedQuality: is4k ? "4k" : "1080p",
+            mappingEnabled: OVERSEERR_USE_QUALITY_PROFILE_MAPPING,
+            appliedProfileId: payload?.profileId ?? null,
             error: error.message,
             status: error.response?.status,
         });
@@ -499,6 +622,65 @@ async function getRequestById(requestId) {
     }
 }
 
+/**
+ * Get request profiles from Overseerr service settings
+ * @param {'movie'|'tv'} mediaType - Media type
+ * @returns {Promise<Array<{id:number,name:string,isDefault:boolean,is4k:boolean}>>}
+ */
+async function getRequestProfiles(mediaType) {
+    if (!api) {
+        return [];
+    }
+
+    const endpoint = mediaType === "tv" ? "/api/v1/settings/sonarr" : "/api/v1/settings/radarr";
+
+    try {
+        const response = await api.get(endpoint);
+        const services = Array.isArray(response.data) ? response.data : [];
+
+        const profileMap = new Map();
+
+        for (const service of services) {
+            const profiles = Array.isArray(service.profiles)
+                ? service.profiles
+                : Array.isArray(service.qualityProfiles)
+                    ? service.qualityProfiles
+                    : [];
+
+            for (const profile of profiles) {
+                const profileId = parseOptionalInt(profile.id ?? profile.profileId);
+                if (profileId === null) {
+                    continue;
+                }
+
+                if (!profileMap.has(profileId)) {
+                    profileMap.set(profileId, {
+                        id: profileId,
+                        name: profile.name || `Profile ${profileId}`,
+                        isDefault: !!profile.isDefault,
+                        is4k: !!profile.is4k,
+                    });
+                }
+            }
+        }
+
+        return Array.from(profileMap.values()).sort((a, b) => {
+            if (a.isDefault !== b.isDefault) {
+                return a.isDefault ? -1 : 1;
+            }
+            return a.name.localeCompare(b.name);
+        });
+    } catch (error) {
+        logger.warn("Failed to fetch Overseerr request profiles", {
+            mediaType,
+            endpoint,
+            error: error.message,
+            status: error.response?.status,
+        });
+        return [];
+    }
+}
+
 module.exports = {
     isConfigured,
     search,
@@ -508,10 +690,12 @@ module.exports = {
     getTvStatus,
     createMovieRequest,
     createTvRequest,
+    getRequestProfiles,
     getUserRequests,
     deleteRequest,
     getRequestById,
     getAllUsers,
     getUserByIdentifier,
     testConnection,
+    logQualityProfileMappingConfig,
 };

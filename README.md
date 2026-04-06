@@ -9,7 +9,7 @@ A focused Discord bot for submitting and managing Plex requests through Overseer
 - Availability shown during autocomplete:
   - 🟢 already available
   - 🟡 already requested/processing
-- Optional 4K selection via modal
+- Optional 4K selection via `/request quality`
 - View your requests with `/myrequests`
 - Cancel pending requests directly from `/myrequests`
 - Admin account linking via `/overseerr` subcommands
@@ -18,7 +18,7 @@ A focused Discord bot for submitting and managing Plex requests through Overseer
 
 ## Commands
 
-- `/request type:<movie|series> title:<autocomplete>`
+- `/request type:<movie|series> title:<autocomplete> [quality:<1080p|4k>]`
 - `/myrequests`
 - `/overseerr link user:<discord-user> identifier:<overseerr-username-or-email>`
 - `/overseerr unlink user:<discord-user>`
@@ -48,7 +48,17 @@ DISCORD_TOKEN=your_discord_bot_token
 OVERSEERR_URL=http://your-overseerr-url:5055
 OVERSEERR_API_KEY=your_overseerr_api_key
 LOG_LEVEL=info
+
+# Optional: map quality to fixed Overseerr profile IDs
+OVERSEERR_USE_QUALITY_PROFILE_MAPPING=false
+OVERSEERR_1080P_PROFILE_ID=
+OVERSEERR_4K_PROFILE_ID=
 ```
+
+- If `OVERSEERR_USE_QUALITY_PROFILE_MAPPING=true`, the bot always sends a normal Overseerr
+  request with `profileId` based on selected quality (`1080p` or `4K`).
+- If `OVERSEERR_USE_QUALITY_PROFILE_MAPPING=false` (default), 1080p sends standard requests
+  and 4K follows Overseerr's native 4K request path.
 
 1. Start the bot:
 

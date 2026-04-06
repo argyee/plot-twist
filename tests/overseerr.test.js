@@ -279,6 +279,28 @@ describe("Overseerr Service", () => {
             expect(result.success).toBe(true);
         });
 
+        test("should use selected profile override when provided", async () => {
+            mockAxiosInstance.post.mockResolvedValue({
+                data: {
+                    id: 125,
+                    mediaId: 550,
+                    is4k: false,
+                    profileId: 7,
+                },
+            });
+
+            const result = await overseerr.createMovieRequest("550", "10", true, "7");
+
+            expect(mockAxiosInstance.post).toHaveBeenCalledWith("/api/v1/request", {
+                mediaType: "movie",
+                mediaId: 550,
+                is4k: false,
+                profileId: 7,
+                userId: 10,
+            });
+            expect(result.success).toBe(true);
+        });
+
         test("should handle duplicate request error (409)", async () => {
             mockAxiosInstance.post.mockRejectedValue({
                 response: {
@@ -368,6 +390,130 @@ describe("Overseerr Service", () => {
             });
             expect(result.success).toBe(true);
             expect(result.requestId).toBe(321);
+        });
+
+        test("uses selected profile override for tv when provided", async () => {
+            mockAxiosInstance.post.mockResolvedValue({
+                data: {
+                    id: 322,
+                    mediaId: 1396,
+                    is4k: false,
+                    profileId: 11,
+                },
+            });
+
+            const result = await overseerr.createTvRequest("1396", "10", true, "11");
+
+            expect(mockAxiosInstance.post).toHaveBeenCalledWith("/api/v1/request", {
+                mediaType: "tv",
+                mediaId: 1396,
+                is4k: false,
+                profileId: 11,
+                userId: 10,
+                seasons: "all",
+            });
+            expect(result.success).toBe(true);
+        });
+    });
+
+    describe("quality profile mapping", () => {
+        test("maps 1080p and 4K to fixed profile IDs when enabled", async () => {
+            jest.resetModules();
+
+            process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "true";
+            process.env.OVERSEERR_1080P_PROFILE_ID = "3";
+            process.env.OVERSEERR_4K_PROFILE_ID = "7";
+
+            const reloadedAxios = require("axios");
+            reloadedAxios.create.mockReturnValue(mockAxiosInstance);
+            const reloadedOverseerr = require("../src/services/overseerr");
+
+            mockAxiosInstance.post.mockResolvedValue({
+                data: {
+                    id: 500,
+                    mediaId: 550,
+                    is4k: false,
+                    profileId: 3,
+                },
+            });
+
+            await reloadedOverseerr.createMovieRequest("550", "10", false);
+            expect(mockAxiosInstance.post).toHaveBeenCalledWith("/api/v1/request", {
+                mediaType: "movie",
+                mediaId: 550,
+                is4k: false,
+                profileId: 3,
+                userId: 10,
+            });
+
+            mockAxiosInstance.post.mockResolvedValue({
+                data: {
+                    id: 501,
+                    mediaId: 550,
+                    is4k: false,
+                    profileId: 7,
+                },
+            });
+
+            await reloadedOverseerr.createMovieRequest("550", "10", true);
+            expect(mockAxiosInstance.post).toHaveBeenLastCalledWith("/api/v1/request", {
+                mediaType: "movie",
+                mediaId: 550,
+                is4k: false,
+                profileId: 7,
+                userId: 10,
+            });
+
+            process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "false";
+            delete process.env.OVERSEERR_1080P_PROFILE_ID;
+            delete process.env.OVERSEERR_4K_PROFILE_ID;
+        });
+    });
+
+    describe("getRequestProfiles", () => {
+        test("returns deduplicated sorted movie profiles", async () => {
+            mockAxiosInstance.get.mockResolvedValue({
+                data: [
+                    {
+                        profiles: [
+                            {id: 7, name: "4K", is4k: true},
+                            {id: 3, name: "HD", isDefault: true},
+                        ],
+                    },
+                    {
+                        profiles: [
+                            {id: 7, name: "4K", is4k: true},
+                        ],
+                    },
+                ],
+            });
+
+            const result = await overseerr.getRequestProfiles("movie");
+
+            expect(mockAxiosInstance.get).toHaveBeenCalledWith("/api/v1/settings/radarr");
+            expect(result).toEqual([
+                {id: 3, name: "HD", isDefault: true, is4k: false},
+                {id: 7, name: "4K", isDefault: false, is4k: true},
+            ]);
+        });
+
+        test("returns tv profiles from sonarr endpoint", async () => {
+            mockAxiosInstance.get.mockResolvedValue({
+                data: [
+                    {
+                        qualityProfiles: [
+                            {profileId: 1, name: "TV Default", isDefault: true},
+                        ],
+                    },
+                ],
+            });
+
+            const result = await overseerr.getRequestProfiles("tv");
+
+            expect(mockAxiosInstance.get).toHaveBeenCalledWith("/api/v1/settings/sonarr");
+            expect(result).toEqual([
+                {id: 1, name: "TV Default", isDefault: true, is4k: false},
+            ]);
         });
     });
 

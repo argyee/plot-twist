@@ -8,8 +8,7 @@ const {
     ChatInputCommandInteraction,
 } = require("discord.js");
 const overseerr = require("../services/overseerr");
-const {getOverseerLink} = require("../services/database");
-const {buildRequestModal} = require("../utils/mediaRequestModal");
+const {getOverseerLink, addPendingNotification} = require("../services/database");
 const messages = require("../messages");
 const logger = require("../utils/logger");
 
@@ -39,6 +38,22 @@ module.exports = {
                 .setDescription(messages.commandRequestOptionTitle)
                 .setRequired(true)
                 .setAutocomplete(true)
+        )
+        .addStringOption((option) =>
+            option
+                .setName("quality")
+                .setDescription("Request quality")
+                .setRequired(false)
+                .addChoices(
+                    {
+                        name: "1080p",
+                        value: "1080p",
+                    },
+                    {
+                        name: "4K",
+                        value: "4k",
+                    }
+                )
         ),
 
     /**
@@ -84,6 +99,8 @@ module.exports = {
 
         const mediaType = valueType === "tv" ? "tv" : "movie";
         const tmdbId = valueId;
+        const quality = interaction.options.getString("quality") || "1080p";
+        const is4k = quality === "4k";
 
         logger.debug("Processing media request", {
             selectedType,
@@ -92,6 +109,7 @@ module.exports = {
             userId: interaction.user.id,
             user: interaction.user.tag,
             overseerrUserId: link.overseerr_user_id,
+            is4k,
         });
 
         // Check current status
@@ -133,15 +151,64 @@ module.exports = {
             });
         }
 
-        const modalTitle = selectedTitle.includes(":") ? null : selectedTitle;
+        const result =
+            mediaType === "tv"
+                ? await overseerr.createTvRequest(
+                    tmdbId,
+                    link.overseerr_user_id,
+                    is4k
+                )
+                : await overseerr.createMovieRequest(
+                    tmdbId,
+                    link.overseerr_user_id,
+                    is4k
+                );
 
-        logger.debug("Showing request modal", {
+        if (result.success) {
+            const media = result.request?.media || {};
+            const resolvedTitle =
+                media.title ||
+                media.name ||
+                (await overseerr.getMediaTitle(mediaType, tmdbId));
+            const mediaTitle =
+                resolvedTitle || `${mediaType === "tv" ? "Series" : "Movie"} ${tmdbId}`;
+
+            addPendingNotification(
+                interaction.user.id,
+                result.requestId,
+                tmdbId,
+                mediaType,
+                mediaTitle,
+                is4k
+            );
+
+            await interaction.reply({
+                content: messages.overseerr.requestSuccess(mediaTitle, is4k),
+                ephemeral: true,
+            });
+
+            logger.info("Media request created from command", {
+                mediaTitle,
+                tmdbId,
+                mediaType,
+                discordUser: interaction.user.tag,
+                is4k,
+                requestId: result.requestId,
+            });
+            return;
+        }
+
+        logger.error("Media request failed from command", {
             tmdbId,
             mediaType,
-            title: modalTitle,
             userId: interaction.user.id,
+            error: result.error,
+            is4k,
         });
-        const modal = buildRequestModal(tmdbId, mediaType, modalTitle);
-        await interaction.showModal(modal);
+
+        await interaction.reply({
+            content: messages.overseerr.requestFailed(result.error),
+            ephemeral: true,
+        });
     },
 };
