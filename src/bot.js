@@ -12,6 +12,11 @@ const {
     removePendingNotification,
 } = require("./services/database");
 const {getRequestById} = require("./services/overseerr");
+const {
+    findMatchingPendingNotifications,
+    logPlexWebhookConfig,
+    startPlexWebhookServer,
+} = require("./services/plexWebhook");
 
 // Event handlers
 const handleReady = require("./events/ready");
@@ -27,6 +32,46 @@ const client = new Client({
 });
 
 const NOTIFICATION_POLL_INTERVAL_MS = 5 * 60 * 1000;
+
+async function sendAvailabilityNotification(item, source) {
+    const user = await client.users.fetch(item.discord_user_id);
+    await user.send(
+        messages.overseerr.dmNotification(
+            item.title,
+            item.media_type,
+            !!item.is4k
+        )
+    );
+
+    removePendingNotification(item.request_id);
+
+    logger.info("Sent availability DM notification", {
+        source,
+        discordUserId: item.discord_user_id,
+        requestId: item.request_id,
+        title: item.title,
+        mediaType: item.media_type,
+    });
+}
+
+async function processPlexWebhookAvailability(eventData) {
+    const pending = getAllPendingNotifications();
+    const matches = findMatchingPendingNotifications(pending, eventData);
+
+    for (const item of matches) {
+        try {
+            await sendAvailabilityNotification(item, "plex-webhook");
+        } catch (error) {
+            logger.warn("Failed to send Plex webhook availability notification", {
+                requestId: item.request_id,
+                discordUserId: item.discord_user_id,
+                error: error.message,
+            });
+        }
+    }
+
+    return matches.length;
+}
 
 async function processPendingNotifications() {
     const pending = getAllPendingNotifications();
@@ -51,23 +96,7 @@ async function processPendingNotifications() {
                 continue;
             }
 
-            const user = await client.users.fetch(item.discord_user_id);
-            await user.send(
-                messages.overseerr.dmNotification(
-                    item.title,
-                    item.media_type,
-                    !!item.is4k
-                )
-            );
-
-            removePendingNotification(item.request_id);
-
-            logger.info("Sent availability DM notification", {
-                discordUserId: item.discord_user_id,
-                requestId: item.request_id,
-                title: item.title,
-                mediaType: item.media_type,
-            });
+            await sendAvailabilityNotification(item, "overseerr-poll");
         } catch (error) {
             logger.warn("Failed to process pending notification", {
                 requestId: item.request_id,
@@ -81,6 +110,8 @@ async function processPendingNotifications() {
 // Register event handlers
 client.once("clientReady", () => {
     handleReady(client);
+    logPlexWebhookConfig();
+    startPlexWebhookServer(processPlexWebhookAvailability);
 
     processPendingNotifications().catch((error) => {
         logger.error("Initial pending notification processing failed", {

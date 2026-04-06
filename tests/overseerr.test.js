@@ -56,11 +56,11 @@ describe("Overseerr Service", () => {
     });
 
     describe("getMovieStatus", () => {
-        test("should return available=true for status 4 (AVAILABLE)", async () => {
+        test("should return available=true for status 5 (AVAILABLE)", async () => {
             mockAxiosInstance.get.mockResolvedValue({
                 data: {
                     mediaInfo: {
-                        status: 4,
+                        status: 5,
                         status4k: 0,
                     },
                 },
@@ -74,11 +74,11 @@ describe("Overseerr Service", () => {
             expect(result.processing).toBe(false);
         });
 
-        test("should return available=true for status 5 (PARTIALLY_AVAILABLE)", async () => {
+        test("should return available=true for status 4 (PARTIALLY_AVAILABLE)", async () => {
             mockAxiosInstance.get.mockResolvedValue({
                 data: {
                     mediaInfo: {
-                        status: 5,
+                        status: 4,
                         status4k: 0,
                     },
                 },
@@ -88,6 +88,7 @@ describe("Overseerr Service", () => {
 
             expect(result.available).toBe(true);
             expect(result.requested).toBe(false);
+            expect(result.partiallyAvailable).toBe(true);
             expect(result.processing).toBe(false);
         });
 
@@ -204,11 +205,11 @@ describe("Overseerr Service", () => {
     });
 
     describe("getTvStatus", () => {
-        test("returns available=true for tv status 4", async () => {
+        test("returns available=true for tv status 5", async () => {
             mockAxiosInstance.get.mockResolvedValue({
                 data: {
                     mediaInfo: {
-                        status: 4,
+                        status: 5,
                         status4k: 0,
                     },
                 },
@@ -219,6 +220,171 @@ describe("Overseerr Service", () => {
             expect(mockAxiosInstance.get).toHaveBeenCalledWith("/api/v1/tv/1396");
             expect(result.available).toBe(true);
             expect(result.requested).toBe(false);
+        });
+    });
+
+    describe("getTvSeasons", () => {
+        test("returns normalized seasons sorted by season number", async () => {
+            mockAxiosInstance.get.mockResolvedValue({
+                data: {
+                    seasons: [
+                        {seasonNumber: 3, status: 2},
+                        {seasonNumber: 1, status: 5},
+                        {seasonNumber: 2, status: 4},
+                        {seasonNumber: 0, status: 4},
+                    ],
+                },
+            });
+
+            const result = await overseerr.getTvSeasons("1396");
+
+            expect(mockAxiosInstance.get).toHaveBeenCalledWith("/api/v1/tv/1396");
+            expect(result).toEqual([
+                {
+                    seasonNumber: 1,
+                    status: 5,
+                    available: true,
+                    partiallyAvailable: false,
+                    requested: false,
+                    processing: false,
+                },
+                {
+                    seasonNumber: 2,
+                    status: 4,
+                    available: true,
+                    partiallyAvailable: true,
+                    requested: false,
+                    processing: false,
+                },
+                {
+                    seasonNumber: 3,
+                    status: 2,
+                    available: false,
+                    partiallyAvailable: false,
+                    requested: true,
+                    processing: false,
+                },
+            ]);
+        });
+
+        test("returns empty array when tv details are missing", async () => {
+            mockAxiosInstance.get.mockResolvedValue({
+                data: {},
+            });
+
+            const result = await overseerr.getTvSeasons("1396");
+            expect(result).toEqual([]);
+        });
+
+        test("infers available season status from availability flags", async () => {
+            mockAxiosInstance.get.mockResolvedValue({
+                data: {
+                    seasons: [
+                        {seasonNumber: 1, available: true},
+                        {seasonNumber: 2, mediaInfo: {partiallyAvailable: true}},
+                    ],
+                },
+            });
+
+            const result = await overseerr.getTvSeasons("1396");
+
+            expect(result).toEqual([
+                {
+                    seasonNumber: 1,
+                    status: 5,
+                    available: true,
+                    partiallyAvailable: false,
+                    requested: false,
+                    processing: false,
+                },
+                {
+                    seasonNumber: 2,
+                    status: 4,
+                    available: true,
+                    partiallyAvailable: true,
+                    requested: false,
+                    processing: false,
+                },
+            ]);
+        });
+
+        test("supports string enum statuses from Overseerr season payload", async () => {
+            mockAxiosInstance.get.mockResolvedValue({
+                data: {
+                    seasons: [
+                        {seasonNumber: 1, mediaInfo: {status: "AVAILABLE"}},
+                        {seasonNumber: 2, mediaInfo: {status: "PARTIALLY_AVAILABLE"}},
+                    ],
+                },
+            });
+
+            const result = await overseerr.getTvSeasons("1396");
+
+            expect(result).toEqual([
+                {
+                    seasonNumber: 1,
+                    status: 5,
+                    available: true,
+                    partiallyAvailable: false,
+                    requested: false,
+                    processing: false,
+                },
+                {
+                    seasonNumber: 2,
+                    status: 4,
+                    available: true,
+                    partiallyAvailable: true,
+                    requested: false,
+                    processing: false,
+                },
+            ]);
+        });
+
+        test("reads season statuses from mediaInfo.seasons fallback", async () => {
+            mockAxiosInstance.get.mockResolvedValue({
+                data: {
+                    mediaInfo: {
+                        seasons: [
+                            {seasonNumber: 1, status: 5},
+                            {seasonNumber: 4, status: 4},
+                        ],
+                    },
+                    seasons: [
+                        {seasonNumber: 1, mediaInfo: null},
+                        {seasonNumber: 4, mediaInfo: null},
+                        {seasonNumber: 5, mediaInfo: null},
+                    ],
+                },
+            });
+
+            const result = await overseerr.getTvSeasons("95557");
+
+            expect(result).toEqual([
+                {
+                    seasonNumber: 1,
+                    status: 5,
+                    available: true,
+                    partiallyAvailable: false,
+                    requested: false,
+                    processing: false,
+                },
+                {
+                    seasonNumber: 4,
+                    status: 4,
+                    available: true,
+                    partiallyAvailable: true,
+                    requested: false,
+                    processing: false,
+                },
+                {
+                    seasonNumber: 5,
+                    status: 0,
+                    available: false,
+                    partiallyAvailable: false,
+                    requested: false,
+                    processing: false,
+                },
+            ]);
         });
     });
 
@@ -392,6 +558,28 @@ describe("Overseerr Service", () => {
             expect(result.requestId).toBe(321);
         });
 
+        test("creates a single-season tv request when seasons are provided", async () => {
+            mockAxiosInstance.post.mockResolvedValue({
+                data: {
+                    id: 323,
+                    mediaId: 1396,
+                    is4k: false,
+                },
+            });
+
+            const result = await overseerr.createTvRequest("1396", "10", false, null, [2]);
+
+            expect(mockAxiosInstance.post).toHaveBeenCalledWith("/api/v1/request", {
+                mediaType: "tv",
+                mediaId: 1396,
+                is4k: false,
+                userId: 10,
+                seasons: [2],
+            });
+            expect(result.success).toBe(true);
+            expect(result.requestId).toBe(323);
+        });
+
         test("uses selected profile override for tv when provided", async () => {
             mockAxiosInstance.post.mockResolvedValue({
                 data: {
@@ -417,12 +605,14 @@ describe("Overseerr Service", () => {
     });
 
     describe("quality profile mapping", () => {
-        test("maps 1080p and 4K to fixed profile IDs when enabled", async () => {
+        test("maps 1080p and 4K to movie profile IDs when enabled", async () => {
             jest.resetModules();
 
             process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "true";
-            process.env.OVERSEERR_1080P_PROFILE_ID = "3";
-            process.env.OVERSEERR_4K_PROFILE_ID = "7";
+            process.env.OVERSEERR_MOVIE_1080P_PROFILE_ID = "3";
+            process.env.OVERSEERR_MOVIE_4K_PROFILE_ID = "7";
+            process.env.OVERSEERR_TV_1080P_PROFILE_ID = "11";
+            process.env.OVERSEERR_TV_4K_PROFILE_ID = "15";
 
             const reloadedAxios = require("axios");
             reloadedAxios.create.mockReturnValue(mockAxiosInstance);
@@ -465,8 +655,71 @@ describe("Overseerr Service", () => {
             });
 
             process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "false";
-            delete process.env.OVERSEERR_1080P_PROFILE_ID;
-            delete process.env.OVERSEERR_4K_PROFILE_ID;
+            delete process.env.OVERSEERR_MOVIE_1080P_PROFILE_ID;
+            delete process.env.OVERSEERR_MOVIE_4K_PROFILE_ID;
+            delete process.env.OVERSEERR_TV_1080P_PROFILE_ID;
+            delete process.env.OVERSEERR_TV_4K_PROFILE_ID;
+        });
+
+        test("uses tv-specific mapped profile IDs for series requests", async () => {
+            jest.resetModules();
+
+            process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "true";
+            process.env.OVERSEERR_MOVIE_1080P_PROFILE_ID = "3";
+            process.env.OVERSEERR_MOVIE_4K_PROFILE_ID = "7";
+            process.env.OVERSEERR_TV_1080P_PROFILE_ID = "11";
+            process.env.OVERSEERR_TV_4K_PROFILE_ID = "15";
+
+            const reloadedAxios = require("axios");
+            reloadedAxios.create.mockReturnValue(mockAxiosInstance);
+            const reloadedOverseerr = require("../src/services/overseerr");
+
+            mockAxiosInstance.post.mockResolvedValue({
+                data: {
+                    id: 601,
+                    mediaId: 1396,
+                    is4k: false,
+                    profileId: 15,
+                },
+            });
+
+            await reloadedOverseerr.createTvRequest("1396", "10", true);
+
+            expect(mockAxiosInstance.post).toHaveBeenCalledWith("/api/v1/request", {
+                mediaType: "tv",
+                mediaId: 1396,
+                is4k: false,
+                profileId: 15,
+                userId: 10,
+                seasons: "all",
+            });
+
+            process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "false";
+            delete process.env.OVERSEERR_MOVIE_1080P_PROFILE_ID;
+            delete process.env.OVERSEERR_MOVIE_4K_PROFILE_ID;
+            delete process.env.OVERSEERR_TV_1080P_PROFILE_ID;
+            delete process.env.OVERSEERR_TV_4K_PROFILE_ID;
+        });
+
+        test("fails mapping when media-specific IDs are missing", async () => {
+            jest.resetModules();
+
+            process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "true";
+            delete process.env.OVERSEERR_MOVIE_1080P_PROFILE_ID;
+            delete process.env.OVERSEERR_MOVIE_4K_PROFILE_ID;
+            delete process.env.OVERSEERR_TV_1080P_PROFILE_ID;
+            delete process.env.OVERSEERR_TV_4K_PROFILE_ID;
+
+            const reloadedAxios = require("axios");
+            reloadedAxios.create.mockReturnValue(mockAxiosInstance);
+            const reloadedOverseerr = require("../src/services/overseerr");
+
+            const result = await reloadedOverseerr.createMovieRequest("550", "10", false);
+
+            expect(result.success).toBe(false);
+            expect(result.error).toContain("OVERSEERR_MOVIE_1080P_PROFILE_ID");
+
+            process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "false";
         });
     });
 

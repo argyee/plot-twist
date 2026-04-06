@@ -25,10 +25,23 @@ module.exports = {
 
         requestSuccess: (title, is4k) =>
             `✅ **${title}** has been requested${is4k ? " in 4K" : ""}! You'll be notified when it's available.`,
+        requestSuccessSeason: (title, seasonNumber, is4k) =>
+            `✅ **Season ${seasonNumber}** of **${title}** has been requested${is4k ? " in 4K" : ""}! You'll be notified when it's available.`,
+        requestSuccessSeasons: (title, seasonNumbers, is4k) =>
+            `✅ **Seasons ${seasonNumbers}** of **${title}** have been requested${is4k ? " in 4K" : ""}! You'll be notified when they're available.`,
         requestFailed: (error) => `❌ Failed to submit request: ${error}`,
         alreadyAvailable: "🟢 This title is already available on Plex!",
         alreadyRequested:
             "🟡 This title has already been requested. It will be added soon!",
+        seasonRequired: "❌ Please select a season (or All Seasons) for series requests.",
+        seasonSelectTitleFirst: "❌ Select a series title first, then pick a season.",
+        seasonInvalid: "❌ Invalid season value. Use `all` or comma-separated seasons like `1,5,6`.",
+        seasonNotFound: (seasonLabel) =>
+            `❌ ${seasonLabel} not found for this series.`,
+        seasonAlreadyAvailable: (seasonLabel) =>
+            `🟢 ${seasonLabel} already available on Plex!`,
+        seasonAlreadyRequested: (seasonLabel) =>
+            `🟡 ${seasonLabel} already requested. They will be added soon!`,
         cancelSuccess: "✅ Request cancelled successfully.",
         cancelFailed: (error) => `❌ Failed to cancel request: ${error}`,
         dmNotification: (title, type, is4k) =>
@@ -55,6 +68,7 @@ module.exports = {
         modalTitleWith: (title) => `Request: ${title}`,
         qualityLabel: "Quality (type '4k' for 4K, or leave empty)",
         qualityPlaceholder: "Leave empty for 1080p, type '4k' for 4K",
+        seasonLabel: "Season to request (series only)",
     },
 
     myRequests: {

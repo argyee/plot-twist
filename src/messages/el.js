@@ -25,10 +25,23 @@ module.exports = {
 
         requestSuccess: (title, is4k) =>
             `✅ Το **${title}** ζητήθηκε${is4k ? " σε 4K" : ""}! Θα ειδοποιηθείς όταν γίνει διαθέσιμο.`,
+        requestSuccessSeason: (title, seasonNumber, is4k) =>
+            `✅ Η **Σεζόν ${seasonNumber}** του **${title}** ζητήθηκε${is4k ? " σε 4K" : ""}! Θα ειδοποιηθείς όταν γίνει διαθέσιμη.`,
+        requestSuccessSeasons: (title, seasonNumbers, is4k) =>
+            `✅ Οι **Σεζόν ${seasonNumbers}** του **${title}** ζητήθηκαν${is4k ? " σε 4K" : ""}! Θα ειδοποιηθείς όταν γίνουν διαθέσιμες.`,
         requestFailed: (error) => `❌ Αποτυχία υποβολής αιτήματος: ${error}`,
         alreadyAvailable: "🟢 Αυτός ο τίτλος είναι ήδη διαθέσιμος στο Plex!",
         alreadyRequested:
             "🟡 Αυτός ο τίτλος έχει ήδη ζητηθεί. Θα προστεθεί σύντομα!",
+        seasonRequired: "❌ Επίλεξε σεζόν (ή Όλες οι Σεζόν) για αιτήματα σειρών.",
+        seasonSelectTitleFirst: "❌ Επίλεξε πρώτα τίτλο σειράς και μετά σεζόν.",
+        seasonInvalid: "❌ Μη έγκυρη τιμή σεζόν. Χρησιμοποίησε `all` ή λίστα όπως `1,5,6`.",
+        seasonNotFound: (seasonLabel) =>
+            `❌ ${seasonLabel} δεν βρέθηκε/βρέθηκαν για αυτή τη σειρά.`,
+        seasonAlreadyAvailable: (seasonLabel) =>
+            `🟢 ${seasonLabel} ήδη διαθέσιμη/διαθέσιμες στο Plex!`,
+        seasonAlreadyRequested: (seasonLabel) =>
+            `🟡 ${seasonLabel} έχει/έχουν ήδη ζητηθεί. Θα προστεθούν σύντομα!`,
         cancelSuccess: "✅ Το αίτημα ακυρώθηκε επιτυχώς.",
         cancelFailed: (error) => `❌ Αποτυχία ακύρωσης αιτήματος: ${error}`,
         dmNotification: (title, type, is4k) =>
@@ -56,6 +69,7 @@ module.exports = {
         modalTitleWith: (title) => `Αίτημα: ${title}`,
         qualityLabel: "Ποιότητα (γράψε '4k' για 4K ή άφησε κενό)",
         qualityPlaceholder: "Άφησε κενό για 1080p, γράψε '4k' για 4K",
+        seasonLabel: "Σεζόν για αίτημα (μόνο για σειρές)",
     },
 
     myRequests: {

@@ -4,7 +4,9 @@
  * without extra API calls.
  *
  * value format: "{type}:{tmdbId}"  e.g. "movie:550" or "tv:1396"
- * name format:  "[🟢] Breaking Bad (2008)" / "[🟡] Dune (2021)" / "Inception (2010)"
+ * name format:  "🟢 Available · Breaking Bad (2008)"
+ *               "🟡 Requested/Processing · Dune (2021)"
+ *               "Inception (2010)"
  */
 
 const overseerr = require("../services/overseerr");
@@ -16,10 +18,52 @@ const logger = require("../utils/logger");
  * @returns {string}
  */
 function availabilityBadge(mediaInfo) {
-    const status = mediaInfo?.status || 0;
-    if (status === 4 || status === 5) return "🟢 ";   // Available
-    if (status === 2 || status === 3) return "🟡 ";   // Pending / Processing
+    if (mediaInfo?.partiallyAvailable) return "🟠 Partially Available · ";
+    if (mediaInfo?.available) return "🟢 Available · ";
+    if (mediaInfo?.requested || mediaInfo?.processing) return "🟡 Requested/Processing · ";
+
+    const status = Number.parseInt(mediaInfo?.status, 10) || 0;
+    if (status === 5) return "🟢 Available · ";
+    if (status === 4) return "🟠 Partially Available · ";
+    if (status === 2 || status === 3) return "🟡 Requested/Processing · ";
     return "";
+}
+
+function seasonBadge(season) {
+    if (season?.partiallyAvailable) return "🟠 Partially Available · ";
+    if (season?.available) return "🟢 Available · ";
+    if (season?.requested || season?.processing) return "🟡 Requested/Processing · ";
+
+    const normalizedStatus = Number.parseInt(season?.status, 10) || 0;
+    if (normalizedStatus === 5) return "🟢 Available · ";
+    if (normalizedStatus === 4) return "🟠 Partially Available · ";
+    if (normalizedStatus === 2 || normalizedStatus === 3) return "🟡 Requested/Processing · ";
+    return "";
+}
+
+function parseSeasonListInput(value) {
+    const tokens = (value || "")
+        .split(/[,\s]+/)
+        .map((token) => token.trim())
+        .filter(Boolean);
+
+    if (tokens.length === 0) {
+        return null;
+    }
+
+    const seasonNumbers = [];
+    for (const token of tokens) {
+        const parsed = Number.parseInt(token, 10);
+        if (!Number.isInteger(parsed) || parsed < 1) {
+            return null;
+        }
+        if (!seasonNumbers.includes(parsed)) {
+            seasonNumbers.push(parsed);
+        }
+    }
+
+    seasonNumbers.sort((a, b) => a - b);
+    return seasonNumbers;
 }
 
 /**
@@ -28,9 +72,84 @@ function availabilityBadge(mediaInfo) {
  */
 async function handleAutocomplete(interaction) {
     try {
-        const focusedValue = interaction.options.getFocused();
+        const focusedOption = interaction.options.getFocused(true);
+        const focusedValue = (focusedOption?.value || "").toString();
         const normalizedQuery = focusedValue.trim();
-        const typeOption = interaction.options.getString("type") || "all";
+        const subcommand = interaction.options.getSubcommand(false);
+        const typeOption = subcommand || interaction.options.getString("type") || "all";
+        const selectedTitle = interaction.options.getString("title");
+
+        if (focusedOption?.name === "season") {
+            if (typeOption !== "series") {
+                await interaction.respond([]);
+                return;
+            }
+
+            if (!selectedTitle || !selectedTitle.includes(":")) {
+                await interaction.respond([
+                    {name: "Select a title first", value: "_"},
+                ]);
+                return;
+            }
+
+            const [valueType, valueId] = selectedTitle.split(":");
+            if (valueType !== "tv" || !valueId) {
+                await interaction.respond([
+                    {name: "Select a series title first", value: "_"},
+                ]);
+                return;
+            }
+
+            const normalizedSeasonQuery = normalizedQuery.toLowerCase();
+            const seasons = await overseerr.getTvSeasons(valueId);
+            const filteredSeasons = seasons.filter((season) => {
+                if (!normalizedSeasonQuery) {
+                    return true;
+                }
+                const seasonText = `season ${season.seasonNumber}`;
+                return (
+                    season.seasonNumber.toString().includes(normalizedSeasonQuery) ||
+                    seasonText.includes(normalizedSeasonQuery)
+                );
+            });
+
+            const seasonChoices = filteredSeasons.slice(0, 24).map((season) => ({
+                name: `${seasonBadge(season)}Season ${season.seasonNumber}`,
+                value: season.seasonNumber.toString(),
+            }));
+
+            const allSeasonsChoice = {
+                name: "All Seasons",
+                value: "all",
+            };
+
+            const shouldIncludeAll =
+                !normalizedSeasonQuery || "all seasons".includes(normalizedSeasonQuery);
+            const baseChoices = shouldIncludeAll
+                ? [allSeasonsChoice, ...seasonChoices]
+                : seasonChoices;
+
+            const multiSeasonInput =
+                normalizedSeasonQuery.includes(",") || normalizedSeasonQuery.includes(" ")
+                    ? parseSeasonListInput(normalizedSeasonQuery)
+                    : null;
+            const multiSeasonChoice = multiSeasonInput
+                ? [{
+                    name: `Seasons ${multiSeasonInput.join(", ")}`,
+                    value: multiSeasonInput.join(","),
+                }]
+                : [];
+
+            const responseChoices = [...multiSeasonChoice, ...baseChoices];
+
+            await interaction.respond(responseChoices.slice(0, 25));
+            return;
+        }
+
+        if (focusedOption?.name !== "title") {
+            await interaction.respond([]);
+            return;
+        }
 
         if (normalizedQuery.length < 3) {
             await interaction.respond([]);
