@@ -136,6 +136,8 @@ module.exports = {
      * @param {ChatInputCommandInteraction} interaction
      */
     async execute(interaction) {
+        await interaction.deferReply({ephemeral: true});
+
         logger.debug("Request command executed", {
             userId: interaction.user.id,
             user: interaction.user.tag,
@@ -147,9 +149,8 @@ module.exports = {
                 userId: interaction.user.id,
                 user: interaction.user.tag,
             });
-            return await interaction.reply({
+            return await interaction.editReply({
                 content: messages.overseerr.notConfigured,
-                ephemeral: true,
             });
         }
 
@@ -160,9 +161,8 @@ module.exports = {
                 userId: interaction.user.id,
                 user: interaction.user.tag,
             });
-            return await interaction.reply({
+            return await interaction.editReply({
                 content: messages.overseerr.notLinked,
-                ephemeral: true,
             });
         }
 
@@ -182,24 +182,21 @@ module.exports = {
 
         if (mediaType === "tv") {
             if (!selectedSeason) {
-                return await interaction.reply({
+                return await interaction.editReply({
                     content: messages.overseerr.seasonRequired,
-                    ephemeral: true,
                 });
             }
 
             if (selectedSeason === "_") {
-                return await interaction.reply({
+                return await interaction.editReply({
                     content: messages.overseerr.seasonSelectTitleFirst,
-                    ephemeral: true,
                 });
             }
 
             const parsedSeasonSelection = parseSeasonSelection(selectedSeason);
             if (!parsedSeasonSelection.valid) {
-                return await interaction.reply({
+                return await interaction.editReply({
                     content: messages.overseerr.seasonInvalid,
-                    ephemeral: true,
                 });
             }
 
@@ -234,9 +231,8 @@ module.exports = {
             );
             if (missingSeasons.length > 0) {
                 const label = formatSeasonLabel(missingSeasons);
-                return await interaction.reply({
+                return await interaction.editReply({
                     content: messages.overseerr.seasonNotFound(label),
-                    ephemeral: true,
                 });
             }
 
@@ -251,9 +247,8 @@ module.exports = {
                     seasons: availableSeasons,
                     userId: interaction.user.id,
                 });
-                return await interaction.reply({
+                return await interaction.editReply({
                     content: messages.overseerr.seasonAlreadyAvailable(label),
-                    ephemeral: true,
                 });
             }
 
@@ -269,9 +264,8 @@ module.exports = {
                     seasons: requestedOrProcessingSeasons,
                     userId: interaction.user.id,
                 });
-                return await interaction.reply({
+                return await interaction.editReply({
                     content: messages.overseerr.seasonAlreadyRequested(label),
-                    ephemeral: true,
                 });
             }
         } else {
@@ -297,9 +291,8 @@ module.exports = {
                     mediaType,
                     userId: interaction.user.id,
                 });
-                return await interaction.reply({
+                return await interaction.editReply({
                     content: messages.overseerr.alreadyAvailable,
-                    ephemeral: true,
                 });
             }
 
@@ -309,9 +302,8 @@ module.exports = {
                     mediaType,
                     userId: interaction.user.id,
                 });
-                return await interaction.reply({
+                return await interaction.editReply({
                     content: messages.overseerr.alreadyRequested,
-                    ephemeral: true,
                 });
             }
         }
@@ -344,16 +336,18 @@ module.exports = {
                     ? `${mediaTitle} - ${formatSeasonLabel(requestedSeasonNumbers)}`
                     : mediaTitle;
 
-            addPendingNotification(
-                interaction.user.id,
-                result.requestId,
-                tmdbId,
-                mediaType,
-                notificationTitle,
-                is4k
-            );
+            if (result.requestId) {
+                addPendingNotification(
+                    interaction.user.id,
+                    result.requestId,
+                    tmdbId,
+                    mediaType,
+                    notificationTitle,
+                    is4k
+                );
+            }
 
-            await interaction.reply({
+            await interaction.editReply({
                 content:
                     mediaType === "tv" && requestedSeasonNumbers.length === 1
                         ? messages.overseerr.requestSuccessSeason(
@@ -368,7 +362,6 @@ module.exports = {
                                 is4k
                             )
                         : messages.overseerr.requestSuccess(mediaTitle, is4k),
-                ephemeral: true,
             });
 
             logger.info("Media request created from command", {
@@ -391,9 +384,8 @@ module.exports = {
             is4k,
         });
 
-        await interaction.reply({
-            content: messages.overseerr.requestFailed(result.error),
-            ephemeral: true,
+        await interaction.editReply({
+            content: result.error ? messages.overseerr.requestFailed(result.error) : messages.overseerr.alreadyRequested,
         });
     },
 };

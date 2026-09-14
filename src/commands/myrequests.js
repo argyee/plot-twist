@@ -23,7 +23,8 @@ const REQUEST_STATUS = {
     PENDING_APPROVAL: 1,
     APPROVED: 2,
     DECLINED: 3,
-    AVAILABLE: 4,
+    FAILED: 4,
+    AVAILABLE: 5,
 };
 
 const data = new SlashCommandBuilder()

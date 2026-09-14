@@ -85,5 +85,13 @@ describe("Database Service", () => {
             expect(removed).toBe(true);
             expect(database.getAllPendingNotifications()).toHaveLength(0);
         });
+
+        test("safely handles null/undefined arguments without throwing", () => {
+            expect(database.addPendingNotification(null, "1001", "550", "movie", "Title", false)).toBe(false);
+            expect(database.addPendingNotification("discord-1", undefined, "550", "movie", "Title", false)).toBe(false);
+            expect(database.addPendingNotification("discord-1", "1001", undefined, "movie", "Title", false)).toBe(false);
+            expect(database.removePendingNotification(undefined)).toBe(false);
+            expect(database.removePendingNotification(null)).toBe(false);
+        });
     });
 });

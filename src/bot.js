@@ -73,6 +73,38 @@ async function processPlexWebhookAvailability(eventData) {
     return matches.length;
 }
 
+function isRequestAvailable(request, item) {
+    if (!request) return false;
+
+    const is4k = !!item.is4k;
+    const mediaType = item.media_type || request.type || request.media?.mediaType;
+
+    if (request.status === 5) {
+        return true;
+    }
+
+    if (mediaType === "tv") {
+        const requestedSeasons = Array.isArray(request.seasons) ? request.seasons : [];
+        if (requestedSeasons.length > 0) {
+            const mediaSeasons = Array.isArray(request.media?.seasons) ? request.media.seasons : [];
+            const mediaSeasonByNum = new Map(mediaSeasons.map((s) => [s.seasonNumber, s]));
+
+            return requestedSeasons.every((s) => {
+                if (s.status === 5) return true;
+                const mediaSeason = mediaSeasonByNum.get(s.seasonNumber);
+                const sStatus = is4k ? mediaSeason?.status4k : mediaSeason?.status;
+                return sStatus === 5;
+            });
+        }
+
+        const mediaStatus = is4k ? request.media?.status4k : request.media?.status;
+        return mediaStatus === 5;
+    }
+
+    const mediaStatus = is4k ? request.media?.status4k : request.media?.status;
+    return mediaStatus === 5 || request.status === 5;
+}
+
 async function processPendingNotifications() {
     const pending = getAllPendingNotifications();
     if (pending.length === 0) {
@@ -90,9 +122,7 @@ async function processPendingNotifications() {
                 continue;
             }
 
-            const status = request.media?.status || 0;
-            const isAvailable = status === 4 || status === 5;
-            if (!isAvailable) {
+            if (!isRequestAvailable(request, item)) {
                 continue;
             }
 

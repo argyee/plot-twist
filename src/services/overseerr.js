@@ -175,6 +175,42 @@ const api = isConfigured()
     })
     : null;
 
+// In-memory TTL caches for search and TV details
+const searchCache = new Map();
+const tvDetailsCache = new Map();
+const SEARCH_CACHE_TTL_MS = 60 * 1000;
+const TV_DETAILS_CACHE_TTL_MS = 60 * 1000;
+
+function getFromCache(cache, key, ttlMs) {
+    const entry = cache.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.timestamp > ttlMs) {
+        cache.delete(key);
+        return null;
+    }
+    return entry.data;
+}
+
+function setInCache(cache, key, data) {
+    if (cache.size > 200) {
+        const oldestKey = cache.keys().next().value;
+        cache.delete(oldestKey);
+    }
+    cache.set(key, { data, timestamp: Date.now() });
+}
+
+function invalidateMediaCache(tmdbId) {
+    if (tmdbId !== undefined && tmdbId !== null) {
+        tvDetailsCache.delete(tmdbId.toString());
+        tvDetailsCache.delete(Number(tmdbId));
+    }
+}
+
+function clearCache() {
+    searchCache.clear();
+    tvDetailsCache.clear();
+}
+
 /**
  * Get movie status from Overseerr
  * @param {string} tmdbId - TMDB movie ID
@@ -258,6 +294,22 @@ async function createMovieRequest(tmdbId, overseerrUserId, is4k = false, selecte
         const appliedProfileId = payload.profileId ?? null;
 
         const response = await api.post("/api/v1/request", payload);
+
+        if (response.status === 202 || !response.data?.id) {
+            logger.warn("Movie request accepted but no new request created in Overseerr", {
+                tmdbId,
+                overseerrUserId,
+                status: response.status,
+                responseData: response.data,
+            });
+            return {
+                success: false,
+                alreadyRequested: true,
+                error: response.data?.message || "This movie has already been requested or is available",
+            };
+        }
+
+        invalidateMediaCache(tmdbId);
 
         logger.info("Movie request created in Overseerr", {
             tmdbId,
@@ -460,6 +512,17 @@ async function search(query, type = "all") {
             return [];
         }
 
+        const cacheKey = `${type}:${normalizedQuery.toLowerCase()}`;
+        const cachedResults = getFromCache(searchCache, cacheKey, SEARCH_CACHE_TTL_MS);
+        if (cachedResults) {
+            logger.debug("Returning cached Overseerr search results", {
+                query: normalizedQuery,
+                type,
+                resultsCount: cachedResults.length,
+            });
+            return cachedResults;
+        }
+
         logger.debug("Searching via Overseerr", {query: normalizedQuery, type});
 
         const encodedQuery = encodeURIComponent(normalizedQuery);
@@ -480,6 +543,8 @@ async function search(query, type = "all") {
             type,
             resultsCount: results.length,
         });
+
+        setInCache(searchCache, cacheKey, results);
 
         return results;
     } catch (error) {
@@ -563,9 +628,19 @@ async function getTvDetails(tmdbId) {
         return null;
     }
 
+    const cacheKey = tmdbId.toString();
+    const cached = getFromCache(tvDetailsCache, cacheKey, TV_DETAILS_CACHE_TTL_MS);
+    if (cached) {
+        return cached;
+    }
+
     try {
         const response = await api.get(`/api/v1/tv/${tmdbId}`);
-        return response.data || null;
+        const data = response.data || null;
+        if (data) {
+            setInCache(tvDetailsCache, cacheKey, data);
+        }
+        return data;
     } catch (error) {
         if (error.response?.status !== 404) {
             logger.warn("Failed to fetch TV details from Overseerr", {
@@ -599,37 +674,83 @@ async function getTvSeasons(tmdbId) {
             .map((entry) => [entry.seasonNumber, entry.season])
     );
 
+    // Extract season requests from active media requests (exclude declined: status 3)
+    const activeRequests = Array.isArray(details?.mediaInfo?.requests)
+        ? details.mediaInfo.requests.filter((r) => r.status !== 3)
+        : [];
+
+    const requestedSeasonsFromRequests = new Map();
+    for (const req of activeRequests) {
+        if (Array.isArray(req.seasons)) {
+            for (const s of req.seasons) {
+                const sNum = parseOptionalInt(s?.seasonNumber);
+                if (sNum !== null) {
+                    const sStatus = normalizeOverseerrStatus(s?.status ?? req.status);
+                    const isAvailable = sStatus === 5 || s?.status === 5;
+                    const isRequested = sStatus >= 1 && sStatus < 4;
+                    const isProcessing = sStatus === 3 || sStatus === 4;
+
+                    const existing = requestedSeasonsFromRequests.get(sNum) || {
+                        available: false,
+                        requested: false,
+                        processing: false,
+                        status: 0,
+                    };
+
+                    requestedSeasonsFromRequests.set(sNum, {
+                        available: existing.available || isAvailable,
+                        requested: existing.requested || isRequested,
+                        processing: existing.processing || isProcessing,
+                        status: Math.max(existing.status, sStatus),
+                    });
+                }
+            }
+        }
+    }
+
     const seasons = rawSeasons
         .map((season) => {
             const seasonNumber = parseOptionalInt(season?.seasonNumber);
             const seasonMediaInfo = seasonNumber !== null
                 ? mediaInfoSeasonsByNumber.get(seasonNumber)
                 : null;
-            const explicitStatus = normalizeOverseerrStatus(
+            const fromRequests = seasonNumber !== null
+                ? requestedSeasonsFromRequests.get(seasonNumber)
+                : null;
+
+            const fromMediaOrSeason = normalizeOverseerrStatus(
                 season?.status ?? season?.mediaInfo?.status ?? seasonMediaInfo?.status
             );
-            const availableFlag = season?.available === true || season?.mediaInfo?.available === true;
+            const fromReqStatus = fromRequests?.status || 0;
+            const explicitStatus = (fromMediaOrSeason >= 2)
+                ? fromMediaOrSeason
+                : (fromReqStatus >= 2 ? fromReqStatus : fromMediaOrSeason);
+
+            const availableFlag = season?.available === true || season?.mediaInfo?.available === true || fromRequests?.available === true;
             const partiallyAvailableFlag =
                 season?.partiallyAvailable === true ||
                 season?.mediaInfo?.partiallyAvailable === true;
-            const requestedFlag = season?.requested === true || season?.mediaInfo?.requested === true;
-            const processingFlag = season?.processing === true || season?.mediaInfo?.processing === true;
+            const requestedFlag = season?.requested === true || season?.mediaInfo?.requested === true || fromRequests?.requested === true;
+            const processingFlag = season?.processing === true || season?.mediaInfo?.processing === true || fromRequests?.processing === true;
 
-            const status = explicitStatus || (
-                partiallyAvailableFlag
-                    ? 4
-                    : availableFlag
-                        ? 5
-                        : processingFlag
-                            ? 3
-                            : requestedFlag
-                                ? 2
-                                : 0
-            );
+            let status = explicitStatus;
+            if (!status || status === 1) {
+                if (partiallyAvailableFlag) {
+                    status = 4;
+                } else if (availableFlag) {
+                    status = 5;
+                } else if (processingFlag) {
+                    status = 3;
+                } else if (requestedFlag) {
+                    status = 2;
+                } else {
+                    status = status || 0;
+                }
+            }
 
             const available = status === 4 || status === 5 || availableFlag || partiallyAvailableFlag;
             const partiallyAvailable = status === 4 || partiallyAvailableFlag;
-            const requested = status >= 2 && status < 4 || requestedFlag;
+            const requested = (status >= 2 && status < 4) || requestedFlag;
             const processing = status === 3 || processingFlag;
 
             return {
@@ -720,6 +841,22 @@ async function createTvRequest(
         const appliedProfileId = payload.profileId ?? null;
 
         const response = await api.post("/api/v1/request", payload);
+
+        if (response.status === 202 || !response.data?.id) {
+            logger.warn("TV request accepted but no new request created in Overseerr", {
+                tmdbId,
+                overseerrUserId,
+                status: response.status,
+                responseData: response.data,
+            });
+            return {
+                success: false,
+                alreadyRequested: true,
+                error: response.data?.message || "No new seasons available to request (already requested or available)",
+            };
+        }
+
+        invalidateMediaCache(tmdbId);
 
         logger.info("TV request created in Overseerr", {
             tmdbId,
@@ -864,4 +1001,6 @@ module.exports = {
     getUserByIdentifier,
     testConnection,
     logQualityProfileMappingConfig,
+    invalidateMediaCache,
+    clearCache,
 };

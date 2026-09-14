@@ -128,14 +128,16 @@ async function handleRequestModal(interaction) {
         const mediaTitle =
             resolvedTitle || `${type === "tv" ? "Series" : "Movie"} ${tmdbId}`;
 
-        addPendingNotification(
-            userId,
-            result.requestId,
-            tmdbId,
-            type,
-            mediaTitle,
-            is4k
-        );
+        if (result.requestId) {
+            addPendingNotification(
+                userId,
+                result.requestId,
+                tmdbId,
+                type,
+                mediaTitle,
+                is4k
+            );
+        }
 
         await interaction.editReply({
             content: messages.overseerr.requestSuccess(mediaTitle, is4k),

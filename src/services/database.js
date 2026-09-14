@@ -118,6 +118,16 @@ function getAllOverseerLinks() {
  * Track a new request for DM notification when it becomes available
  */
 function addPendingNotification(discordUserId, requestId, tmdbId, mediaType, title, is4k) {
+    if (!discordUserId || requestId === undefined || requestId === null || tmdbId === undefined || tmdbId === null) {
+        logger.warn("Skipping pending notification - missing required ID fields", {
+            discordUserId,
+            requestId,
+            tmdbId,
+            title,
+        });
+        return false;
+    }
+
     const stmt = db.prepare(`
         INSERT OR IGNORE INTO pending_notifications
             (discord_user_id, request_id, tmdb_id, media_type, title, is4k)
@@ -141,6 +151,9 @@ function getAllPendingNotifications() {
  * Remove a pending notification after DM is sent
  */
 function removePendingNotification(requestId) {
+    if (requestId === undefined || requestId === null) {
+        return false;
+    }
     const stmt = db.prepare(`DELETE FROM pending_notifications WHERE request_id = ?`);
     const result = stmt.run(requestId.toString());
     return result.changes > 0;

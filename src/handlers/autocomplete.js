@@ -66,6 +66,18 @@ function parseSeasonListInput(value) {
     return seasonNumbers;
 }
 
+const AUTOCOMPLETE_TIMEOUT_MS = 2700;
+
+function withTimeout(promise, ms, fallback) {
+    let timer;
+    const timeoutPromise = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(fallback), ms);
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => {
+        clearTimeout(timer);
+    });
+}
+
 /**
  * Handle autocomplete for /request title option
  * @param {import('discord.js').AutocompleteInteraction} interaction
@@ -101,7 +113,11 @@ async function handleAutocomplete(interaction) {
             }
 
             const normalizedSeasonQuery = normalizedQuery.toLowerCase();
-            const seasons = await overseerr.getTvSeasons(valueId);
+            const seasons = await withTimeout(
+                overseerr.getTvSeasons(valueId),
+                AUTOCOMPLETE_TIMEOUT_MS,
+                []
+            );
             const filteredSeasons = seasons.filter((season) => {
                 if (!normalizedSeasonQuery) {
                     return true;
@@ -164,7 +180,11 @@ async function handleAutocomplete(interaction) {
 
         // Overseerr search returns results with mediaInfo (availability) inline
         const overseerrType = typeOption === "series" ? "tv" : typeOption;
-        const results = await overseerr.search(normalizedQuery, overseerrType);
+        const results = await withTimeout(
+            overseerr.search(normalizedQuery, overseerrType),
+            AUTOCOMPLETE_TIMEOUT_MS,
+            []
+        );
 
         const choices = results.slice(0, 25).map((item) => {
             const isMovie = item.mediaType === "movie";
@@ -185,6 +205,14 @@ async function handleAutocomplete(interaction) {
             query: normalizedQuery,
             resultsCount: choices.length,
             userId: interaction.user.id,
+        });
+
+        // Pre-warm TV details cache in background for top results so season selection is instant
+        results.slice(0, 5).forEach((item) => {
+            const isTv = item.mediaType === "tv" || typeOption === "series";
+            if (isTv && item.id && typeof overseerr.getTvDetails === "function") {
+                overseerr.getTvDetails(item.id).catch(() => {});
+            }
         });
 
         await interaction.respond(choices);

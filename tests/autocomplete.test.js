@@ -5,6 +5,7 @@
 jest.mock("../src/services/overseerr", () => ({
     search: jest.fn(),
     getTvSeasons: jest.fn(),
+    getTvDetails: jest.fn().mockResolvedValue(null),
 }));
 
 jest.mock("../src/utils/logger", () => ({
