@@ -13,6 +13,9 @@ on:
     branches:
       - master
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Run Tests
@@ -74,6 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    concurrency: deploy
 
     steps:
       - name: Checkout code
@@ -83,7 +87,6 @@ jobs:
         uses: sarisia/actions-status-discord@v1
         with:
           webhook: ${{ secrets.DISCORD_WEBHOOK }}
-          status: "In Progress"
           title: "🚀 Deployment Started"
           description: "Deploying to production server..."
           color: 0xffaa00
@@ -97,32 +100,12 @@ jobs:
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           tags: tag:ci
 
-      - name: Deploy via SSH
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          script: |
-            cd /opt/moviebot
-            echo "📥 Pulling latest code..."
-            git fetch origin master
-            git reset --hard origin/master
-
-            echo "📦 Installing dependencies..."
-            npm ci
-
-            echo "🔄 Restarting bot with new structure..."
-            pm2 delete moviebot 2>/dev/null || true
-            pm2 start /opt/moviebot/src/bot.js --name moviebot
-            pm2 save
-
-            # Ensure PM2 starts on system reboot
-            pm2 startup systemd -u $USER --hp $HOME
-            pm2 save --force
-
-            echo "✅ Deployment complete!"
-            pm2 list
+      - name: Deploy
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: bash deploy/ci-ssh.sh deploy
 
       - name: Send Discord notification (Deploy Success)
         if: success()
