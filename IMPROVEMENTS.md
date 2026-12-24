@@ -149,7 +149,9 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT',  () => shutdown('SIGINT'));
 ```
 
-### 6. Error boundary on `sendAvailabilityNotification`
+### 6. Error boundary on `sendAvailabilityNotification` ✅ Done
+
+> Done without a retry count: notifications are dropped only when Discord says that the user can't receive DMs.
 
 **Problem:** If `client.users.fetch()` throws (e.g. user blocked DMs, user deleted account), the notification stays in the DB and is retried every 5 minutes forever.
 
@@ -417,7 +419,9 @@ services:
 
 ## Security Hardening
 
-### 26. Permission checks on admin commands
+### 26. Permission checks on admin commands ✅ Done
+
+> Done with `setDefaultMemberPermissions()`, so other roles can be allowed in Discord's Integrations settings.
 
 **Problem:** `/overseerr link|unlink|list` are admin-only operations, but there's no Discord permission check. Any user can link/unlink anyone.
 
@@ -478,10 +482,10 @@ services:
 
 | Priority | Item | Impact | Effort |
 |----------|------|--------|--------|
-| 🔴 High | #26 Permission checks on admin commands | Security | Low |
+| ✅ Done | #26 Permission checks on admin commands | Security | Low |
 | 🔴 High | #4 Environment config validation | Reliability | Low |
 | 🔴 High | #5 Graceful shutdown | Reliability | Low |
-| 🔴 High | #6 Error boundary on notifications | Reliability | Low |
+| ✅ Done | #6 Error boundary on notifications | Reliability | Low |
 | 🟠 Medium | #2 Extract constants/enums | Code Quality | Low |
 | 🟠 Medium | #3 Deduplicate badge logic | Code Quality | Low |
 | 🟠 Medium | #7 Rich embed responses | UX | Medium |

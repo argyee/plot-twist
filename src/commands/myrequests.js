@@ -17,15 +17,18 @@ const {
     removePendingNotification,
 } = require("../services/database");
 const messages = require("../messages");
+const {getRequestState, isCancellable} = require("../utils/requestStatus");
 
 const REQUESTS_PER_PAGE = 5;
-const REQUEST_STATUS = {
-    PENDING_APPROVAL: 1,
-    APPROVED: 2,
-    DECLINED: 3,
-    FAILED: 4,
-    AVAILABLE: 5,
-};
+
+// Sections of the list, in the order they are shown
+const SECTIONS = [
+    {state: "pending", heading: messages.myRequests.pendingStatus},
+    {state: "approved", heading: messages.myRequests.approvedStatus},
+    {state: "available", heading: messages.myRequests.availableStatus},
+    {state: "failed", heading: messages.myRequests.failedStatus},
+    {state: "declined", heading: messages.myRequests.declinedStatus},
+];
 
 const data = new SlashCommandBuilder()
     .setName("myrequests")
@@ -133,26 +136,6 @@ async function renderRequestsPage(interaction, page = 0, notice = null) {
 
     await hydrateMissingTitles(pageItems);
 
-    const pendingCount = requests.filter(
-        (r) => r.status === REQUEST_STATUS.PENDING_APPROVAL
-    ).length;
-    const approvedCount = requests.filter(
-        (r) => r.status === REQUEST_STATUS.APPROVED
-    ).length;
-    const availableCount = requests.filter(
-        (r) => r.status === REQUEST_STATUS.AVAILABLE
-    ).length;
-
-    const pendingItems = pageItems.filter(
-        (r) => r.status === REQUEST_STATUS.PENDING_APPROVAL
-    );
-    const approvedItems = pageItems.filter(
-        (r) => r.status === REQUEST_STATUS.APPROVED
-    );
-    const availableItems = pageItems.filter(
-        (r) => r.status === REQUEST_STATUS.AVAILABLE
-    );
-
     const embed = new EmbedBuilder()
         .setTitle(messages.myRequests.title)
         .setColor(0x01d277)
@@ -163,26 +146,14 @@ async function renderRequestsPage(interaction, page = 0, notice = null) {
             ),
         });
 
-    if (pendingItems.length > 0) {
-        embed.addFields({
-            name: messages.myRequests.pendingStatus(pendingCount),
-            value: pendingItems.map(formatRequestLabel).join("\n"),
-            inline: false,
-        });
-    }
+    for (const {state, heading} of SECTIONS) {
+        const items = pageItems.filter((r) => getRequestState(r) === state);
+        if (items.length === 0) continue;
 
-    if (approvedItems.length > 0) {
+        const total = requests.filter((r) => getRequestState(r) === state).length;
         embed.addFields({
-            name: messages.myRequests.approvedStatus(approvedCount),
-            value: approvedItems.map(formatRequestLabel).join("\n"),
-            inline: false,
-        });
-    }
-
-    if (availableItems.length > 0) {
-        embed.addFields({
-            name: messages.myRequests.availableStatus(availableCount),
-            value: availableItems.map(formatRequestLabel).join("\n"),
+            name: heading(total),
+            value: items.map(formatRequestLabel).join("\n"),
             inline: false,
         });
     }
@@ -199,10 +170,11 @@ async function renderRequestsPage(interaction, page = 0, notice = null) {
     embed.setDescription(descriptionLines.join("\n"));
 
     const components = [];
-    if (pendingItems.length > 0) {
+    const cancellableItems = pageItems.filter(isCancellable);
+    if (cancellableItems.length > 0) {
         components.push(
             new ActionRowBuilder().addComponents(
-                pendingItems.map((r) =>
+                cancellableItems.map((r) =>
                     new ButtonBuilder()
                         .setCustomId(`cancel_request_${r.id}_${currentPage}`)
                         .setLabel(messages.myRequests.cancelButtonFor(r.id))
@@ -276,6 +248,19 @@ async function handleCancelRequest(interaction) {
 
     await interaction.deferUpdate();
 
+    // The list may be old, so check the request again before deleting it
+    const link = getOverseerLink(interaction.user.id);
+    const request = await overseerr.getRequestById(requestId);
+    const isOwner = !!link && String(request?.requestedBy?.id) === String(link.overseerr_user_id);
+
+    if (!request || !isOwner || !isCancellable(request)) {
+        return await renderRequestsPage(
+            interaction,
+            Number.isNaN(page) ? 0 : page,
+            messages.overseerr.cancelNotPossible
+        );
+    }
+
     const result = await overseerr.deleteRequest(requestId);
 
     if (result.success) {
@@ -283,7 +268,9 @@ async function handleCancelRequest(interaction) {
         await renderRequestsPage(
             interaction,
             Number.isNaN(page) ? 0 : page,
-            messages.overseerr.cancelSuccess
+            getRequestState(request) === "approved"
+                ? messages.overseerr.cancelSuccessApproved
+                : messages.overseerr.cancelSuccess
         );
     } else {
         await interaction.editReply({

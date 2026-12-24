@@ -173,7 +173,14 @@ function startPlexWebhookServer(onLibraryNew) {
     }
 
     const server = http.createServer(async (req, res) => {
-        const requestUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+        let requestUrl;
+        try {
+            requestUrl = new URL(req.url, "http://localhost");
+        } catch (_) {
+            res.statusCode = 400;
+            res.end("Bad Request");
+            return;
+        }
 
         if (req.method !== "POST" || requestUrl.pathname !== PLEX_WEBHOOK_PATH) {
             res.statusCode = 404;

@@ -104,8 +104,8 @@ async function handleAutocomplete(interaction) {
                 return;
             }
 
-            const [valueType, valueId] = selectedTitle.split(":");
-            if (valueType !== "tv" || !valueId) {
+            const valueId = /^tv:(\d+)$/.exec(selectedTitle)?.[1];
+            if (!valueId) {
                 await interaction.respond([
                     {name: "Select a series title first", value: "_"},
                 ]);

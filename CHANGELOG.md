@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- `/overseerr` is limited to server administrators and no longer works in DMs
+- A malformed URL sent to the Plex webhook port no longer crashes the bot
+
+### Fixed
+
+- Pending notifications are kept when Overseerr can't be reached. Before, one failed check
+  deleted them
+- Series notifications wait until every requested season is complete in Overseerr, instead of
+  being sent for any new episode of the show
+- Only one DM is sent when several Plex events arrive together
+- Notifications are dropped when the user can't receive DMs, instead of being retried forever
+- 1080p requests no longer override the anime profile in Overseerr
+- Deleted seasons can be requested again, and failed requests no longer count as available
+- "All Seasons" works while some seasons are already requested
+- 4K requests check the 4K status when there is a separate 4K server, and otherwise explain that
+  an available title can't be upgraded
+- Search works with `!`, `(`, `)` and `*`
+- A title that was typed instead of picked from the list gets a clear answer
+- `/myrequests` shows declined and failed requests, and can cancel approved ones
+- Failed commands show an error instead of staying on "thinking…"
+
+### Removed
+
+- `OVERSEERR_MOVIE_1080P_PROFILE_ID` and `OVERSEERR_TV_1080P_PROFILE_ID`, which are now ignored
+
 ## [2.0.0] - 2026-04-01
 
 ### Added

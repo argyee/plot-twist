@@ -205,6 +205,20 @@ describe("Overseerr Service", () => {
         });
     });
 
+    describe("search query encoding", () => {
+        test.each([
+            ["Mamma Mia!", "Mamma%20Mia%21"],
+            ["(500) Days of Summer", "%28500%29%20Days%20of%20Summer"],
+            ["Ocean's *", "Ocean%27s%20%2A"],
+        ])("encodes reserved characters in %s", async (query, encoded) => {
+            mockAxiosInstance.get.mockResolvedValue({data: {results: []}});
+
+            await overseerr.search(query, "movie");
+
+            expect(mockAxiosInstance.get).toHaveBeenCalledWith(`/api/v1/search?query=${encoded}`);
+        });
+    });
+
     describe("getTvStatus", () => {
         test("returns available=true for tv status 5", async () => {
             mockAxiosInstance.get.mockResolvedValue({
@@ -457,6 +471,59 @@ describe("Overseerr Service", () => {
         });
     });
 
+    describe("getTvSeasons with old and failed requests", () => {
+        const mockShow = (seasonStatus, request, extra = {}) =>
+            mockAxiosInstance.get.mockResolvedValue({
+                data: {
+                    seasons: [{seasonNumber: 1}],
+                    mediaInfo: {
+                        seasons: [{seasonNumber: 1, status: seasonStatus, ...extra}],
+                        requests: [request],
+                    },
+                },
+            });
+
+        test("a deleted season with a completed request can be requested again", async () => {
+            mockShow(7, {status: 5, seasons: [{seasonNumber: 1, status: 5}]});
+
+            const [season] = await overseerr.getTvSeasons("1");
+
+            expect(season).toMatchObject({available: false, requested: false, processing: false});
+        });
+
+        test("a deleted season with a new request counts as requested", async () => {
+            mockShow(7, {status: 2, seasons: [{seasonNumber: 1, status: 2}]});
+
+            const [season] = await overseerr.getTvSeasons("1");
+
+            expect(season).toMatchObject({status: 2, available: false, requested: true});
+        });
+
+        test("a failed request doesn't make a season available", async () => {
+            mockShow(1, {status: 4, seasons: [{seasonNumber: 1, status: 4}]});
+
+            const [season] = await overseerr.getTvSeasons("1");
+
+            expect(season).toMatchObject({available: false, requested: true});
+        });
+
+        test("a declined request doesn't block a season", async () => {
+            mockShow(1, {status: 3, seasons: [{seasonNumber: 1, status: 3}]});
+
+            const [season] = await overseerr.getTvSeasons("1");
+
+            expect(season).toMatchObject({available: false, requested: false});
+        });
+
+        test("reads the separate 4K status when asked", async () => {
+            mockShow(5, {status: 5, seasons: []}, {status4k: 1});
+
+            const [season] = await overseerr.getTvSeasons("1", {is4k: true});
+
+            expect(season).toMatchObject({available: false, requested: false});
+        });
+    });
+
     describe("getMediaTitle", () => {
         test("returns movie title from movie endpoint", async () => {
             mockAxiosInstance.get.mockResolvedValue({
@@ -690,13 +757,11 @@ describe("Overseerr Service", () => {
     });
 
     describe("quality profile mapping", () => {
-        test("maps 1080p and 4K to movie profile IDs when enabled", async () => {
+        test("sends a profile ID only for 4K movies when enabled", async () => {
             jest.resetModules();
 
             process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "true";
-            process.env.OVERSEERR_MOVIE_1080P_PROFILE_ID = "3";
             process.env.OVERSEERR_MOVIE_4K_PROFILE_ID = "7";
-            process.env.OVERSEERR_TV_1080P_PROFILE_ID = "11";
             process.env.OVERSEERR_TV_4K_PROFILE_ID = "15";
 
             const reloadedAxios = require("axios");
@@ -708,7 +773,6 @@ describe("Overseerr Service", () => {
                     id: 500,
                     mediaId: 550,
                     is4k: false,
-                    profileId: 3,
                 },
             });
 
@@ -717,7 +781,6 @@ describe("Overseerr Service", () => {
                 mediaType: "movie",
                 mediaId: 550,
                 is4k: false,
-                profileId: 3,
                 userId: 10,
             });
 
@@ -740,9 +803,26 @@ describe("Overseerr Service", () => {
             });
 
             process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "false";
-            delete process.env.OVERSEERR_MOVIE_1080P_PROFILE_ID;
             delete process.env.OVERSEERR_MOVIE_4K_PROFILE_ID;
-            delete process.env.OVERSEERR_TV_1080P_PROFILE_ID;
+            delete process.env.OVERSEERR_TV_4K_PROFILE_ID;
+        });
+
+        test("leaves the profile out for 1080p series, so Seerr can pick the anime profile", async () => {
+            jest.resetModules();
+
+            process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "true";
+            process.env.OVERSEERR_TV_4K_PROFILE_ID = "15";
+
+            const reloadedAxios = require("axios");
+            reloadedAxios.create.mockReturnValue(mockAxiosInstance);
+            const reloadedOverseerr = require("../src/services/overseerr");
+            mockAxiosInstance.post.mockResolvedValue({data: {id: 602}});
+
+            await reloadedOverseerr.createTvRequest("63926", "10", false);
+
+            expect(mockAxiosInstance.post.mock.calls[0][1]).not.toHaveProperty("profileId");
+
+            process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "false";
             delete process.env.OVERSEERR_TV_4K_PROFILE_ID;
         });
 
@@ -750,9 +830,7 @@ describe("Overseerr Service", () => {
             jest.resetModules();
 
             process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "true";
-            process.env.OVERSEERR_MOVIE_1080P_PROFILE_ID = "3";
             process.env.OVERSEERR_MOVIE_4K_PROFILE_ID = "7";
-            process.env.OVERSEERR_TV_1080P_PROFILE_ID = "11";
             process.env.OVERSEERR_TV_4K_PROFILE_ID = "15";
 
             const reloadedAxios = require("axios");
@@ -780,9 +858,7 @@ describe("Overseerr Service", () => {
             });
 
             process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "false";
-            delete process.env.OVERSEERR_MOVIE_1080P_PROFILE_ID;
             delete process.env.OVERSEERR_MOVIE_4K_PROFILE_ID;
-            delete process.env.OVERSEERR_TV_1080P_PROFILE_ID;
             delete process.env.OVERSEERR_TV_4K_PROFILE_ID;
         });
 
@@ -790,19 +866,17 @@ describe("Overseerr Service", () => {
             jest.resetModules();
 
             process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "true";
-            delete process.env.OVERSEERR_MOVIE_1080P_PROFILE_ID;
             delete process.env.OVERSEERR_MOVIE_4K_PROFILE_ID;
-            delete process.env.OVERSEERR_TV_1080P_PROFILE_ID;
             delete process.env.OVERSEERR_TV_4K_PROFILE_ID;
 
             const reloadedAxios = require("axios");
             reloadedAxios.create.mockReturnValue(mockAxiosInstance);
             const reloadedOverseerr = require("../src/services/overseerr");
 
-            const result = await reloadedOverseerr.createMovieRequest("550", "10", false);
+            const result = await reloadedOverseerr.createMovieRequest("550", "10", true);
 
             expect(result.success).toBe(false);
-            expect(result.error).toContain("OVERSEERR_MOVIE_1080P_PROFILE_ID");
+            expect(result.error).toContain("OVERSEERR_MOVIE_4K_PROFILE_ID");
 
             process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING = "false";
         });
@@ -952,6 +1026,15 @@ describe("Overseerr Service", () => {
 
             const result = await overseerr.getRequestById("9999");
             expect(result).toBeNull();
+        });
+    });
+
+    describe("getRequestById errors", () => {
+        test.each([[502], [500], [undefined]])("throws on status %s", async (status) => {
+            const error = Object.assign(new Error("failed"), status && {response: {status}});
+            mockAxiosInstance.get.mockRejectedValue(error);
+
+            await expect(overseerr.getRequestById("270")).rejects.toThrow("failed");
         });
     });
 

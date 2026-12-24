@@ -6,6 +6,8 @@
 const {
     SlashCommandBuilder,
     ChatInputCommandInteraction,
+    InteractionContextType,
+    PermissionFlagsBits,
 } = require("discord.js");
 const overseerr = require("../services/overseerr");
 const {
@@ -20,6 +22,10 @@ const logger = require("../utils/logger");
 const data = new SlashCommandBuilder()
     .setName("overseerr")
     .setDescription(messages.overseerrCommand.description)
+    // Linking lets a Discord user make requests as a Seerr user. Permissions don't apply in
+    // DMs, so the command is only offered in servers.
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .setContexts(InteractionContextType.Guild)
     .addSubcommand((subcommand) =>
         subcommand
             .setName("link")

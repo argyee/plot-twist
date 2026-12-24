@@ -56,6 +56,18 @@ function parseSeasonSelection(rawValue) {
     };
 }
 
+/**
+ * Read the TMDB ID from a title option. Only values from the autocomplete list are valid:
+ * typed text may look like an ID, for example the movie "1917".
+ * @param {string} value - Title option value, such as "movie:550"
+ * @param {'movie'|'tv'} mediaType - Type expected by the subcommand
+ * @returns {string|null}
+ */
+function parseTitleSelection(value, mediaType) {
+    const match = /^(movie|tv):(\d+)$/.exec((value || "").trim());
+    return match && match[1] === mediaType ? match[2] : null;
+}
+
 function formatSeasonLabel(seasonNumbers) {
     if (seasonNumbers.length === 1) {
         return `Season ${seasonNumbers[0]}`;
@@ -168,12 +180,15 @@ module.exports = {
 
         const selectedType = interaction.options.getSubcommand();
         const selectedTitle = interaction.options.getString("title");
-        const [valueType, valueId] = selectedTitle.includes(":")
-            ? selectedTitle.split(":")
-            : [selectedType === "series" ? "tv" : "movie", selectedTitle];
+        const mediaType = selectedType === "series" ? "tv" : "movie";
+        const tmdbId = parseTitleSelection(selectedTitle, mediaType);
 
-        const mediaType = valueType === "tv" ? "tv" : "movie";
-        const tmdbId = valueId;
+        if (!tmdbId) {
+            return await interaction.editReply({
+                content: messages.overseerr.titleNotSelected,
+            });
+        }
+
         const quality = interaction.options.getString("quality") || "1080p";
         const selectedSeason = interaction.options.getString("season");
         const is4k = quality === "4k";
@@ -217,11 +232,17 @@ module.exports = {
             requestedSeasonNumbers,
         });
 
-        // Check current status
-        let status = null;
+        // With profile mapping, 1080p and 4K share one status and Seerr can't upgrade a title
+        // that is already there. Otherwise 4K has its own server and its own status.
+        const separate4k = is4k && !overseerr.usesQualityProfileMapping();
+        const alreadyAvailableMessage =
+            is4k && !separate4k
+                ? messages.overseerr.alreadyAvailableNo4kUpgrade
+                : messages.overseerr.alreadyAvailable;
 
+        // Check current status
         if (mediaType === "tv" && requestedSeasonNumbers.length > 0) {
-            const seasons = await overseerr.getTvSeasons(tmdbId);
+            const seasons = await overseerr.getTvSeasons(tmdbId, {is4k: separate4k});
             const seasonByNumber = new Map(
                 seasons.map((season) => [season.seasonNumber, season])
             );
@@ -248,7 +269,10 @@ module.exports = {
                     userId: interaction.user.id,
                 });
                 return await interaction.editReply({
-                    content: messages.overseerr.seasonAlreadyAvailable(label),
+                    content:
+                        is4k && !separate4k
+                            ? alreadyAvailableMessage
+                            : messages.overseerr.seasonAlreadyAvailable(label),
                 });
             }
 
@@ -269,34 +293,49 @@ module.exports = {
                 });
             }
         } else {
-            status =
-                mediaType === "tv"
-                    ? await overseerr.getTvStatus(tmdbId)
-                    : await overseerr.getMovieStatus(tmdbId);
+            let available;
+            let requested;
+
+            if (mediaType === "tv") {
+                // Seerr skips seasons that it already has, so only stop when none are left.
+                // With no season list, let Seerr decide.
+                const seasons = await overseerr.getTvSeasons(tmdbId, {is4k: separate4k});
+                available =
+                    seasons.length > 0 &&
+                    seasons.every((season) => season.available && !season.partiallyAvailable);
+                requested =
+                    seasons.length > 0 &&
+                    seasons.every((season) => season.available || season.requested || season.processing);
+            } else {
+                const status = await overseerr.getMovieStatus(tmdbId);
+                available = separate4k
+                    ? status.available4k && !status.partiallyAvailable4k
+                    : status.available && !status.partiallyAvailable;
+                requested = separate4k
+                    ? status.requested4k || status.processing4k
+                    : status.requested || status.processing;
+            }
 
             logger.debug("Media status checked for request", {
                 tmdbId,
                 mediaType,
-                available: status.available,
-                requested: status.requested,
-                processing: status.processing,
+                available,
+                requested,
                 userId: interaction.user.id,
             });
 
-            const isFullyAvailable = status.available && !status.partiallyAvailable;
-
-            if (isFullyAvailable) {
+            if (available) {
                 logger.info("Request blocked - media already available", {
                     tmdbId,
                     mediaType,
                     userId: interaction.user.id,
                 });
                 return await interaction.editReply({
-                    content: messages.overseerr.alreadyAvailable,
+                    content: alreadyAvailableMessage,
                 });
             }
 
-            if (status.requested || status.processing) {
+            if (requested) {
                 logger.info("Request blocked - media already requested", {
                     tmdbId,
                     mediaType,
@@ -376,6 +415,12 @@ module.exports = {
             return;
         }
 
+        if (result.alreadyRequested) {
+            return await interaction.editReply({
+                content: messages.overseerr.alreadyRequested,
+            });
+        }
+
         logger.error("Media request failed from command", {
             tmdbId,
             mediaType,
@@ -385,7 +430,7 @@ module.exports = {
         });
 
         await interaction.editReply({
-            content: result.error ? messages.overseerr.requestFailed(result.error) : messages.overseerr.alreadyRequested,
+            content: messages.overseerr.requestFailed(result.error),
         });
     },
 };

@@ -1,3 +1,5 @@
+const net = require("net");
+
 const {
     extractLibraryEventData,
     findMatchingPendingNotifications,
@@ -59,6 +61,37 @@ describe("Plex webhook service", () => {
             expect(result.mediaType).toBe("tv");
             expect(result.tmdbId).toBe("4607");
             expect(result.title).toBe("Lost");
+        });
+    });
+
+    describe("webhook server", () => {
+        test("answers 400 to a malformed URL instead of crashing", async () => {
+            process.env.PLEX_WEBHOOK_ENABLED = "true";
+            process.env.PLEX_WEBHOOK_HOST = "127.0.0.1";
+            process.env.PLEX_WEBHOOK_PORT = "0";
+            let startServer;
+            jest.isolateModules(() => {
+                startServer = require("../src/services/plexWebhook").startPlexWebhookServer;
+            });
+            const server = startServer(jest.fn());
+            await new Promise((resolve) => server.once("listening", resolve));
+
+            const response = await new Promise((resolve, reject) => {
+                const socket = net.connect(server.address().port, "127.0.0.1", () =>
+                    socket.write("GET // HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                );
+                let data = "";
+                socket.on("data", (chunk) => (data += chunk));
+                socket.on("end", () => resolve(data));
+                socket.on("error", reject);
+            });
+
+            expect(response).toMatch(/^HTTP\/1\.1 400/);
+
+            await new Promise((resolve) => server.close(resolve));
+            delete process.env.PLEX_WEBHOOK_ENABLED;
+            delete process.env.PLEX_WEBHOOK_HOST;
+            delete process.env.PLEX_WEBHOOK_PORT;
         });
     });
 

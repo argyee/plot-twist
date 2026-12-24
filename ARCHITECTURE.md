@@ -74,7 +74,7 @@ Discord Gateway
           └─ "request_modal_*"    → handlers/buttons/request.js → handleRequestModal()
 ```
 
-If any handler throws, the catch block in `interactionCreate.js` sends an ephemeral error message (if the interaction hasn't been replied to yet).
+If any handler throws, `replyWithError()` in `utils/interactionErrors.js` shows an ephemeral error message, also when the interaction was already deferred.
 
 ---
 
@@ -96,37 +96,21 @@ The main entry point. Creates the Discord client, wires up event handlers, and r
 
 #### Functions
 
-##### `sendAvailabilityNotification(item, source)`
-- **Purpose:** Send a DM to a Discord user telling them their requested media is available, then remove the pending notification from the database.
-- **Parameters:**
-  - `item` — row from `pending_notifications` table (has `discord_user_id`, `request_id`, `title`, `media_type`, `is4k`)
-  - `source` — string label for logging: `"plex-webhook"` or `"overseerr-poll"`
-- **Flow:**
-  1. Fetches the Discord user object via `client.users.fetch(item.discord_user_id)`
-  2. Sends a DM using the `messages.overseerr.dmNotification()` template
-  3. Removes the notification from the DB via `removePendingNotification(item.request_id)`
-  4. Logs success
-
-##### `processPlexWebhookAvailability(eventData)`
-- **Purpose:** Called by the Plex webhook server when a `library.new` event arrives. Matches the new media against pending notifications and sends DMs.
-- **Parameters:**
-  - `eventData` — parsed event object from `plexWebhook.extractLibraryEventData()` (has `mediaType`, `tmdbId`, `title`)
-- **Flow:**
-  1. Gets all pending notifications from DB
-  2. Calls `findMatchingPendingNotifications()` to find matches by TMDB ID (primary) or normalised title (fallback)
-  3. Sends DM for each match
-  4. Returns the count of matched notifications
-- **Returns:** `number` — count of notifications sent
+The notification logic is in [`services/notifications.js`](src/services/notifications.js). `createNotificationService(client)` returns:
 
 ##### `processPendingNotifications()`
-- **Purpose:** Background polling loop. Checks each pending notification against the Overseerr API to see if the media has become available.
-- **Flow:**
-  1. Gets all pending notifications from DB
-  2. For each: calls `getRequestById()` to get current status from Overseerr
-  3. If request no longer exists → removes notification (request was probably deleted)
-  4. If media status is 4 (PARTIALLY_AVAILABLE) or 5 (AVAILABLE) → sends DM via `sendAvailabilityNotification()`
-  5. Otherwise → skips (media still processing)
-- **Error handling:** Individual failures are logged but don't stop processing other notifications.
+- **Purpose:** Background polling loop. Checks each pending notification with `getRequestById()`.
+- Request no longer exists (404) → removes the notification.
+- Overseerr can't be reached, or returns another error → keeps the notification for the next poll.
+- `isRequestAvailable()` is true → sends the DM and removes the notification.
+
+##### `processPlexWebhookAvailability(eventData)`
+- **Purpose:** Called by the Plex webhook server when a `library.new` event arrives.
+- Matches pending notifications with `findMatchingPendingNotifications()`.
+- Movies are announced right away. A series event can be for any episode, so series go through the same Overseerr check as in the polling loop.
+- **Returns:** `number` — count of matching notifications.
+
+Both skip a request that is already being handled, so a user gets one DM. If Discord says that the user can't receive DMs, the notification is removed. Other Discord errors are retried at the next poll.
 
 ---
 
@@ -172,14 +156,16 @@ The primary command. Has two subcommands: `movie` and `series`.
 - **Flow:**
   1. **Config check:** If Overseerr isn't configured → reply with error, return
   2. **Link check:** If user has no `overseerr_links` row → reply "not linked", return
-  3. **Parse options:** Extract subcommand, title (split into `type:tmdbId`), quality, season
+  3. **Parse options:** Extract subcommand, title, quality, season. A title that isn't a `type:tmdbId` value from autocomplete → error
   4. **Season validation** (series only):
      - Missing season → error
      - `"_"` sentinel (user clicked season before selecting a title) → error
      - Invalid format → error
   5. **Availability check:**
      - *Specific seasons:* Fetch all seasons via `getTvSeasons()`, validate each requested season exists, check if any are already available or requested
-     - *Movies / all-season requests:* Fetch status via `getMovieStatus()` or `getTvStatus()`. Block if fully available or already requested. Allow if only partially available (so remaining seasons can be requested)
+     - *All seasons:* Fetch all seasons via `getTvSeasons()`. Block only if no season is left to request, because Overseerr skips the ones it already has
+     - *Movies:* Fetch status via `getMovieStatus()`. Block if fully available or already requested
+     - *4K:* Uses the separate 4K status, unless quality profile mapping is on
   6. **Submit request:** Call `createMovieRequest()` or `createTvRequest()` with the linked Overseerr user ID
   7. **On success:**
      - Resolve the title (from response, or via `getMediaTitle()` fallback)
@@ -193,14 +179,14 @@ The primary command. Has two subcommands: `movie` and `series`.
 
 **Location:** [`src/commands/myrequests.js`](file:///Users/anargyrosvarthalitis/Desktop/dev/projects/discord_moviebot/src/commands/myrequests.js)
 
-Shows a paginated embed of the user's Overseerr requests with cancel buttons for pending items.
+Shows a paginated embed of the user's Overseerr requests with cancel buttons for items that are pending or approved but not available yet.
 
 ##### Constants
 
 | Name | Value | Description |
 |------|-------|-------------|
 | `REQUESTS_PER_PAGE` | `5` | Items shown per page |
-| `REQUEST_STATUS` | `{ PENDING_APPROVAL: 1, APPROVED: 2, DECLINED: 3, AVAILABLE: 4 }` | Overseerr request status codes |
+| `SECTIONS` | pending, approved, available, failed, declined | Sections of the list. States come from `getRequestState()` in `utils/requestStatus.js` |
 
 ##### Functions
 
@@ -229,10 +215,10 @@ Shows a paginated embed of the user's Overseerr requests with cancel buttons for
   3. No requests → show "no requests" message
   4. Calculate pagination (clamp page index, slice items)
   5. Hydrate missing titles for current page items
-  6. Count pending/approved/available across ALL requests (for section headers)
-  7. Build embed with sections: 🟡 Pending, 🔵 Approved, 🟢 Available
+  6. Build an embed section for each state on the page
+  7. Count each state across ALL requests (for section headers)
   8. Add description: notice + showing range + page indicator + request ID hint
-  9. Add cancel buttons for pending items on current page
+  9. Add cancel buttons for pending and approved items on current page
   10. Add pagination buttons (Previous / Page X/Y / Next) if multiple pages
   11. Send via `interaction.editReply()`
 
@@ -249,9 +235,10 @@ Shows a paginated embed of the user's Overseerr requests with cancel buttons for
 - **Flow:**
   1. Extracts request ID and page from `customId`
   2. Defers update
-  3. Calls `overseerr.deleteRequest(requestId)`
-  4. On success: removes from `pending_notifications`, re-renders page with success notice
-  5. On failure: shows error message
+  3. Fetches the request again, and stops if it is gone, available, or another user's
+  4. Calls `overseerr.deleteRequest(requestId)`
+  5. On success: removes from `pending_notifications`, re-renders page with a notice. Deleting an approved request doesn't stop a download in Radarr/Sonarr, and the notice says so
+  6. On failure: shows error message
 
 ---
 
@@ -259,7 +246,7 @@ Shows a paginated embed of the user's Overseerr requests with cancel buttons for
 
 **Location:** [`src/commands/overseerr.js`](file:///Users/anargyrosvarthalitis/Desktop/dev/projects/discord_moviebot/src/commands/overseerr.js)
 
-Admin-only command for managing Discord↔Overseerr account links.
+Command for managing Discord↔Overseerr account links. Limited to server administrators with `setDefaultMemberPermissions()`, and not available in DMs.
 
 ##### Subcommands
 
@@ -493,8 +480,8 @@ The largest module (868 lines). Handles all communication with the Overseerr API
 
 Reads from env vars at module load:
 - `OVERSEERR_URL`, `OVERSEERR_API_KEY` — required for the API client
-- `OVERSEERR_USE_QUALITY_PROFILE_MAPPING` — if `true`, uses profile IDs instead of `is4k` flag
-- `OVERSEERR_MOVIE_1080P_PROFILE_ID`, `OVERSEERR_MOVIE_4K_PROFILE_ID`, `OVERSEERR_TV_1080P_PROFILE_ID`, `OVERSEERR_TV_4K_PROFILE_ID` — Radarr/Sonarr profile IDs
+- `OVERSEERR_USE_QUALITY_PROFILE_MAPPING` — if `true`, 4K requests use a profile ID instead of the `is4k` flag
+- `OVERSEERR_MOVIE_4K_PROFILE_ID`, `OVERSEERR_TV_4K_PROFILE_ID` — Radarr/Sonarr profile IDs
 
 Creates an `axios` instance with base URL, API key header, and 10-second timeout. If URL or API key is missing, `api` is `null` and all functions return safe defaults.
 
@@ -510,15 +497,15 @@ Creates an `axios` instance with base URL, API key header, and 10-second timeout
 - Builds the JSON payload for `POST /api/v1/request`.
 - Three modes:
   1. **Explicit profile ID override** → sets `profileId`, forces `is4k: false`
-  2. **Quality profile mapping enabled** → looks up profile ID from env vars, forces `is4k: false`
+  2. **Quality profile mapping enabled** → forces `is4k: false` and, for 4K only, adds the profile ID from the env vars. 1080p has no profile ID, so that Overseerr can use its default or anime profile
   3. **Default** → sets `is4k` flag, lets Overseerr decide the profile
 - For TV requests, includes `seasons` field.
-- Returns the payload object, or `{ success: false, error: "..." }` if mapping is enabled but profile ID is missing.
+- Returns the payload object, or `{ success: false, error: "..." }` if mapping is enabled but the 4K profile ID is missing.
 
-###### `getMappedProfileId(mediaType, is4k)`
-- Returns the correct env-var profile ID for the media type and quality combination.
+###### `get4kProfileId(mediaType)`
+- Returns the env-var 4K profile ID for the media type.
 
-###### `getMissingProfileError(mediaType, is4k)`
+###### `getMissingProfileError(mediaType)`
 - Returns a descriptive error string when a required profile ID env var is missing.
 
 ###### `logQualityProfileMappingConfig()`
@@ -558,10 +545,11 @@ Creates an `axios` instance with base URL, API key header, and 10-second timeout
 - `GET /api/v1/tv/{tmdbId}`
 - Returns the full response payload (used by `getTvSeasons()` to get season-level data).
 
-###### `getTvSeasons(tmdbId)`
+###### `getTvSeasons(tmdbId, {is4k})`
 - Calls `getTvDetails()` then normalises each season's status.
 - Merges status from three potential sources: `season.status`, `season.mediaInfo.status`, and `mediaInfo.seasons[].status`.
 - **Returns:** Sorted array of `{ seasonNumber, status, available, partiallyAvailable, requested, processing }`.
+- A season in an open request counts as requested. Declined and completed requests are ignored, so a deleted season can be requested again.
 - Filters out season 0 (specials) and seasons with null numbers.
 
 ###### `getMediaTitle(mediaType, tmdbId)`
@@ -598,8 +586,8 @@ Creates an `axios` instance with base URL, API key header, and 10-second timeout
 
 ###### `getRequestById(requestId)`
 - `GET /api/v1/request/{requestId}`
-- Returns request object or `null` (on 404 or error).
-- Used by the notification polling loop.
+- Returns the request object, or `null` on 404. Throws on any other error, so that callers don't mistake an outage for a deleted request.
+- Used for notifications and when cancelling a request.
 
 ###### `getRequestProfiles(mediaType)`
 - `GET /api/v1/settings/sonarr` (TV) or `/api/v1/settings/radarr` (movies)

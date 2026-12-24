@@ -6,7 +6,7 @@ const {
     handleCancelRequest,
     handlePageNavigation,
 } = require("../../commands/myrequests");
-const messages = require("../../messages");
+const {replyWithError} = require("../../utils/interactionErrors");
 const logger = require("../../utils/logger");
 
 async function handleButtonInteraction(interaction) {
@@ -35,12 +35,7 @@ async function handleButtonInteraction(interaction) {
             customId,
             userId: interaction.user.id,
         });
-        if (!interaction.replied && !interaction.deferred) {
-            await interaction.reply({
-                content: messages.errors.genericError,
-                ephemeral: true,
-            });
-        }
+        await replyWithError(interaction);
     }
 }
 
