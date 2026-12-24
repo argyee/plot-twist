@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/overseerr` is limited to server administrators and no longer works in DMs
 - A malformed URL sent to the Plex webhook port no longer crashes the bot
+- GitHub deploys with its own SSH key, which can only start a deployment
+- Updated dependencies with known vulnerabilities
 
 ### Fixed
 
@@ -29,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A title that was typed instead of picked from the list gets a clear answer
 - `/myrequests` shows declined and failed requests, and can cancel approved ones
 - Failed commands show an error instead of staying on "thinking…"
+
+### Changed
+
+- A deployment goes back to the previous version when the new one doesn't come online, and no
+  longer installs the test tools on the server
 
 ### Removed
 

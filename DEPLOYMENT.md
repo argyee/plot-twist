@@ -9,135 +9,68 @@
 - [ ] CHANGELOG.md updated
 - [ ] README.md up to date
 
-## Deployment Steps
+## Automatic Deployment
 
-### 1. Commit and Push Changes
+Every push to `master` runs the tests and then updates the server:
 
-```bash
-# Stage all changes
-git add .
+1. GitHub connects to the server over Tailscale, with an SSH key that can only run
+   `deploy-moviebot deploy` or `deploy-moviebot check`.
+2. `deploy-moviebot` gets the latest `master`, installs the dependencies and restarts the bot.
+3. If the bot doesn't come online within a minute, it goes back to the previous version and the
+   deployment fails.
 
-# Commit with descriptive message
-git commit -m "Commit Message"
+The bot still runs as root, so anyone who can push to `master` can run code as root on the server.
 
-# Push to feature branch
-git push origin feature/branch
+### One-Time Setup
 
-# Or push directly to main (if no PR needed)
-git push origin master
-```
-
-### 2. Server Deployment
-
-#### SSH into Server
+Run this on your own computer. It needs SSH access to the server with sudo, and the GitHub CLI
+signed in. `discord-bots` is the server's name in your SSH config.
 
 ```bash
-ssh user@your-server
-cd /path/to/discord_moviebot
+bash deploy/setup.sh discord-bots
 ```
 
-#### Pull Latest Changes
+It creates the SSH key, adds a `moviebot-deploy` user to the server, and stores the
+`DEPLOY_SSH_KEY`, `DEPLOY_HOST` and `DEPLOY_KNOWN_HOSTS` secrets in GitHub. The private key is
+never shown. Run it again to replace the key, or after changing `deploy/deploy-moviebot.sh`.
+
+To test the connection without deploying, run the **Deployment checks** workflow in GitHub Actions.
+
+### Undo the Setup
 
 ```bash
-# Pull from your branch
-git pull origin feature/branch
-
-# Or from main
-git pull origin master
+ssh -t discord-bots "sudo rm -f /etc/sudoers.d/moviebot-deploy /usr/local/sbin/deploy-moviebot; sudo userdel --remove moviebot-deploy"
 ```
 
-#### Install Dependencies
+## Manual Deployment
+
+With the setup done:
 
 ```bash
-# This automatically installs better-sqlite3 and all dependencies
-npm install
+ssh -t discord-bots "sudo deploy-moviebot deploy"
 ```
 
-#### Configure Environment Variables
-
-Option A: Edit `.env`
+On a new server, clone the repository to `/opt/moviebot`, create `.env` from `.env.example` with
+`NODE_ENV=production`, and start the bot as root:
 
 ```bash
-nano .env
+cd /opt/moviebot
+npm ci --omit=dev
+pm2 start src/bot.js --name moviebot
+pm2 save
+pm2 startup systemd
 ```
 
-Add production values:
+## Verify Deployment
 
-```env
-NODE_ENV=production
-LANGUAGE=en
-DISCORD_TOKEN=your_production_bot_token
-OVERSEERR_URL=http://your-overseerr-url:5055
-OVERSEERR_API_KEY=your_overseerr_api_key
-LOG_LEVEL=info
-```
-
-Option B: Use existing `.env` (if already configured)
-
-- No changes needed if .env already exists with correct values
-
-#### Create data/ Directory (First Time Only)
+In production the bot logs to files, so `pm2 logs` stays empty. On the server:
 
 ```bash
-# The data/ folder is created automatically when bot starts
-# But you can create it manually if needed
-mkdir -p data
+sudo pm2 status
+tail -n 20 /opt/moviebot/logs/combined.log
 ```
 
-### 3. Restart the Bot
-
-#### If using PM2
-
-```bash
-# First deployment
-pm2 start src/bot.js --name discord-moviebot
-
-# Subsequent deployments
-pm2 restart discord-moviebot
-
-# View logs
-pm2 logs discord-moviebot
-
-# Check status
-pm2 status
-```
-
-#### If using npm directly
-
-```bash
-# Stop existing process (Ctrl+C or kill the process)
-# Then start
-npm start
-```
-
-#### If using systemd service
-
-```bash
-sudo systemctl restart discord-moviebot
-sudo systemctl status discord-moviebot
-```
-
-### 4. Verify Deployment
-
-Check that bot is running:
-
-```bash
-# PM2
-pm2 status
-pm2 logs discord-moviebot --lines 20
-
-# Or check process
-ps aux | grep node
-```
-
-Look for these success messages in logs:
-
-```text
-✅ Bot is online as YourBot#1234
-✅ Slash commands registered successfully!
-info: Database path determined
-✅ Database tables initialized
-```
+Look for `Bot is online` and `Slash commands registered successfully`.
 
 Test in Discord:
 
@@ -164,7 +97,7 @@ ls -la data/
 chmod 755 data/
 
 # Check database path in logs
-pm2 logs discord-moviebot | grep "Using database"
+grep "Database path" logs/combined.log | tail -n 1
 ```
 
 ### Bot not starting
@@ -176,7 +109,7 @@ cat .env
 # Check for errors
 npm start
 # or
-pm2 logs discord-moviebot --err
+tail -n 20 logs/error.log
 ```
 
 ### Commands not registering
@@ -184,36 +117,31 @@ pm2 logs discord-moviebot --err
 ```bash
 # Commands register on bot startup
 # If bot was already running, restart it
-pm2 restart discord-moviebot
+pm2 restart moviebot
 
 # Allow 10-30 seconds for Discord to sync commands
 ```
 
 ## Rollback Plan
 
-If something goes wrong:
+A deployment that doesn't start is rolled back automatically. To undo one that started but has a
+bug, revert the commit on `master`, which deploys the previous code:
 
 ```bash
-# Revert to previous commit
-git log --oneline  # Find previous commit hash
-git checkout <previous-commit-hash>
-
-# Reinstall dependencies
-npm install
-
-# Restart bot
-pm2 restart discord-moviebot
+git revert <commit-hash>
+git push origin master
 ```
 
 ## Best Practices
 
 1. **Always test locally first** with `NODE_ENV=development`
 2. **Use PM2** for process management (auto-restart on crash)
-3. **Monitor logs** regularly: `pm2 logs discord-moviebot`
+3. **Monitor logs** regularly: `tail -f logs/combined.log`
 4. **Backup database** before major updates:
 
    ```bash
-   cp data/movies.db data/movies.db.backup
+   # Copying only movies.db misses the newest data, which is still in movies.db-wal
+   node -e 'require("better-sqlite3")("data/movies.db").backup("data/movies.db.backup")'
    ```
 
 5. **Set up log rotation** to prevent disk space issues
