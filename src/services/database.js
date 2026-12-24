@@ -148,6 +148,14 @@ function getAllPendingNotifications() {
 }
 
 /**
+ * Check whether a request still has a pending notification
+ */
+function isNotificationPending(requestId) {
+    const stmt = db.prepare(`SELECT 1 FROM pending_notifications WHERE request_id = ?`);
+    return stmt.get(requestId.toString()) !== undefined;
+}
+
+/**
  * Remove a pending notification after DM is sent
  */
 function removePendingNotification(requestId) {
@@ -170,6 +178,7 @@ module.exports = {
     getAllOverseerLinks,
     addPendingNotification,
     getAllPendingNotifications,
+    isNotificationPending,
     removePendingNotification,
 };
 

@@ -9,7 +9,7 @@ const handleRequestCommand = require("../commands/request");
 const handleAutocomplete = require("../handlers/autocomplete");
 const handleButtonInteraction = require("../handlers/buttons/index");
 const {handleRequestModal} = require("../handlers/buttons/request");
-const messages = require("../messages");
+const {replyWithError} = require("../utils/interactionErrors");
 const logger = require("../utils/logger");
 
 /**
@@ -59,14 +59,6 @@ module.exports = async (client, interaction) => {
             interactionType: interaction.type,
         });
 
-        // Try to respond with error message if possible
-        if (!interaction.replied && !interaction.deferred) {
-            await interaction
-                .reply({
-                    content: messages.errors.genericError,
-                    ephemeral: true,
-                })
-                .catch((err) => logger.error("Failed to send error reply", {error: err.message}));
-        }
+        await replyWithError(interaction);
     }
 };

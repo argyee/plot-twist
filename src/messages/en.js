@@ -31,8 +31,12 @@ module.exports = {
             `✅ **Seasons ${seasonNumbers}** of **${title}** have been requested${is4k ? " in 4K" : ""}! You'll be notified when they're available.`,
         requestFailed: (error) => `❌ Failed to submit request: ${error}`,
         alreadyAvailable: "🟢 This title is already available on Plex!",
+        alreadyAvailableNo4kUpgrade:
+            "🟢 This is already available on Plex. I can't request a 4K upgrade for something that's already there, so ask an admin if you need it in 4K.",
         alreadyRequested:
             "🟡 This title has already been requested. It will be added soon!",
+        titleNotSelected:
+            "❌ Pick a title from the list that appears while you type. Typed text on its own doesn't work.",
         seasonRequired: "❌ Please select a season (or All Seasons) for series requests.",
         seasonSelectTitleFirst: "❌ Select a series title first, then pick a season.",
         seasonInvalid: "❌ Invalid season value. Use `all` or comma-separated seasons like `1,5,6`.",
@@ -43,6 +47,9 @@ module.exports = {
         seasonAlreadyRequested: (seasonLabel) =>
             `🟡 ${seasonLabel} already requested. They will be added soon!`,
         cancelSuccess: "✅ Request cancelled successfully.",
+        cancelSuccessApproved:
+            "✅ Request cancelled, and you won't get a message about it. It was already approved, so it may still be downloaded.",
+        cancelNotPossible: "❌ This request can't be cancelled any more.",
         cancelFailed: (error) => `❌ Failed to cancel request: ${error}`,
         dmNotification: (title, type, is4k) =>
             `🎉 Your requested ${type === "tv" ? "series" : "movie"} **${title}**${is4k ? " (4K)" : ""} is now available on Plex!`,
@@ -78,6 +85,8 @@ module.exports = {
         pendingStatus: (count) => `🟡 Pending (${count})`,
         approvedStatus: (count) => `🔵 Approved/Processing (${count})`,
         availableStatus: (count) => `🟢 Available (${count})`,
+        declinedStatus: (count) => `🔴 Declined (${count})`,
+        failedStatus: (count) => `⚠️ Failed (${count})`,
         showingCount: (shown, total) => `Showing ${shown} of ${total} requests`,
         showingRange: (start, end, total) =>
             `Showing ${start}-${end} of ${total} requests`,

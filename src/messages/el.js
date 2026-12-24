@@ -31,8 +31,12 @@ module.exports = {
             `✅ Οι **Σεζόν ${seasonNumbers}** του **${title}** ζητήθηκαν${is4k ? " σε 4K" : ""}! Θα ειδοποιηθείς όταν γίνουν διαθέσιμες.`,
         requestFailed: (error) => `❌ Αποτυχία υποβολής αιτήματος: ${error}`,
         alreadyAvailable: "🟢 Αυτός ο τίτλος είναι ήδη διαθέσιμος στο Plex!",
+        alreadyAvailableNo4kUpgrade:
+            "🟢 Είναι ήδη διαθέσιμο στο Plex. Δεν μπορώ να ζητήσω αναβάθμιση σε 4K για κάτι που υπάρχει ήδη, οπότε ρώτησε έναν admin αν το χρειάζεσαι σε 4K.",
         alreadyRequested:
             "🟡 Αυτός ο τίτλος έχει ήδη ζητηθεί. Θα προστεθεί σύντομα!",
+        titleNotSelected:
+            "❌ Επίλεξε τίτλο από τη λίστα που εμφανίζεται καθώς γράφεις. Δεν αρκεί να γράψεις μόνο το κείμενο.",
         seasonRequired: "❌ Επίλεξε σεζόν (ή Όλες οι Σεζόν) για αιτήματα σειρών.",
         seasonSelectTitleFirst: "❌ Επίλεξε πρώτα τίτλο σειράς και μετά σεζόν.",
         seasonInvalid: "❌ Μη έγκυρη τιμή σεζόν. Χρησιμοποίησε `all` ή λίστα όπως `1,5,6`.",
@@ -43,6 +47,9 @@ module.exports = {
         seasonAlreadyRequested: (seasonLabel) =>
             `🟡 ${seasonLabel} έχει/έχουν ήδη ζητηθεί. Θα προστεθούν σύντομα!`,
         cancelSuccess: "✅ Το αίτημα ακυρώθηκε επιτυχώς.",
+        cancelSuccessApproved:
+            "✅ Το αίτημα ακυρώθηκε και δεν θα λάβεις μήνυμα γι' αυτό. Είχε ήδη εγκριθεί, οπότε μπορεί να κατέβει παρ' όλα αυτά.",
+        cancelNotPossible: "❌ Αυτό το αίτημα δεν μπορεί πλέον να ακυρωθεί.",
         cancelFailed: (error) => `❌ Αποτυχία ακύρωσης αιτήματος: ${error}`,
         dmNotification: (title, type, is4k) =>
             `🎉 Η ${type === "tv" ? "σειρά" : "ταινία"} **${title}**${is4k ? " (4K)" : ""} που ζήτησες είναι πλέον διαθέσιμη στο Plex!`,
@@ -79,6 +86,8 @@ module.exports = {
         pendingStatus: (count) => `🟡 Εκκρεμή (${count})`,
         approvedStatus: (count) => `🔵 Εγκεκριμένα/Επεξεργασία (${count})`,
         availableStatus: (count) => `🟢 Διαθέσιμα (${count})`,
+        declinedStatus: (count) => `🔴 Απορρίφθηκαν (${count})`,
+        failedStatus: (count) => `⚠️ Απέτυχαν (${count})`,
         showingCount: (shown, total) =>
             `Εμφανίζονται ${shown} από ${total} αιτήματα`,
         showingRange: (start, end, total) =>

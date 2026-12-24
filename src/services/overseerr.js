@@ -8,73 +8,50 @@
  *   3 = PROCESSING
  *   4 = PARTIALLY_AVAILABLE
  *   5 = AVAILABLE
+ *   6 = BLOCKLISTED
+ *   7 = DELETED
  *
- * Overseerr request status codes:
- *   1 = PENDING_APPROVAL
- *   2 = APPROVED
- *   3 = DECLINED
- *   4 = AVAILABLE (Overseerr marks request as available once media is ready)
+ * Request status codes are a separate enum, see utils/requestStatus.js.
  */
 
 const axios = require("axios");
 const logger = require("../utils/logger");
+const {MEDIA_STATUS, REQUEST_STATUS} = require("../utils/requestStatus");
 
 const OVERSEERR_URL = process.env.OVERSEERR_URL;
 const OVERSEERR_API_KEY = process.env.OVERSEERR_API_KEY;
 const OVERSEERR_USE_QUALITY_PROFILE_MAPPING =
     process.env.OVERSEERR_USE_QUALITY_PROFILE_MAPPING === "true";
-const OVERSEERR_MOVIE_1080P_PROFILE_ID =
-    parseOptionalInt(process.env.OVERSEERR_MOVIE_1080P_PROFILE_ID);
 const OVERSEERR_MOVIE_4K_PROFILE_ID =
     parseOptionalInt(process.env.OVERSEERR_MOVIE_4K_PROFILE_ID);
-const OVERSEERR_TV_1080P_PROFILE_ID =
-    parseOptionalInt(process.env.OVERSEERR_TV_1080P_PROFILE_ID);
 const OVERSEERR_TV_4K_PROFILE_ID =
     parseOptionalInt(process.env.OVERSEERR_TV_4K_PROFILE_ID);
 
-function getMappedProfileId(mediaType, is4k) {
-    if (mediaType === "tv") {
-        return is4k ? OVERSEERR_TV_4K_PROFILE_ID : OVERSEERR_TV_1080P_PROFILE_ID;
-    }
-    return is4k ? OVERSEERR_MOVIE_4K_PROFILE_ID : OVERSEERR_MOVIE_1080P_PROFILE_ID;
+function get4kProfileId(mediaType) {
+    return mediaType === "tv" ? OVERSEERR_TV_4K_PROFILE_ID : OVERSEERR_MOVIE_4K_PROFILE_ID;
 }
 
-function getMissingProfileError(mediaType, is4k) {
-    if (mediaType === "tv") {
-        return is4k
-            ? "OVERSEERR_TV_4K_PROFILE_ID is required when OVERSEERR_USE_QUALITY_PROFILE_MAPPING=true"
-            : "OVERSEERR_TV_1080P_PROFILE_ID is required when OVERSEERR_USE_QUALITY_PROFILE_MAPPING=true";
-    }
-
-    return is4k
-        ? "OVERSEERR_MOVIE_4K_PROFILE_ID is required when OVERSEERR_USE_QUALITY_PROFILE_MAPPING=true"
-        : "OVERSEERR_MOVIE_1080P_PROFILE_ID is required when OVERSEERR_USE_QUALITY_PROFILE_MAPPING=true";
+function getMissingProfileError(mediaType) {
+    const name = mediaType === "tv" ? "OVERSEERR_TV_4K_PROFILE_ID" : "OVERSEERR_MOVIE_4K_PROFILE_ID";
+    return `${name} is required when OVERSEERR_USE_QUALITY_PROFILE_MAPPING=true`;
 }
 
 function logQualityProfileMappingConfig() {
     const mappingEnabled = OVERSEERR_USE_QUALITY_PROFILE_MAPPING;
-    const hasMovie1080pProfile = OVERSEERR_MOVIE_1080P_PROFILE_ID !== null;
-    const hasMovie4kProfile = OVERSEERR_MOVIE_4K_PROFILE_ID !== null;
-    const hasTv1080pProfile = OVERSEERR_TV_1080P_PROFILE_ID !== null;
-    const hasTv4kProfile = OVERSEERR_TV_4K_PROFILE_ID !== null;
 
     logger.info("Quality profile mapping configuration", {
         mappingEnabled,
-        movieProfile1080pId: OVERSEERR_MOVIE_1080P_PROFILE_ID,
         movieProfile4kId: OVERSEERR_MOVIE_4K_PROFILE_ID,
-        tvProfile1080pId: OVERSEERR_TV_1080P_PROFILE_ID,
         tvProfile4kId: OVERSEERR_TV_4K_PROFILE_ID,
     });
 
     if (
         mappingEnabled &&
-        (!hasMovie1080pProfile || !hasMovie4kProfile || !hasTv1080pProfile || !hasTv4kProfile)
+        (OVERSEERR_MOVIE_4K_PROFILE_ID === null || OVERSEERR_TV_4K_PROFILE_ID === null)
     ) {
-        logger.warn("Quality profile mapping is enabled but profile IDs are incomplete", {
-            hasMovie1080pProfile,
-            hasMovie4kProfile,
-            hasTv1080pProfile,
-            hasTv4kProfile,
+        logger.warn("Quality profile mapping is enabled but 4K profile IDs are incomplete", {
+            hasMovie4kProfile: OVERSEERR_MOVIE_4K_PROFILE_ID !== null,
+            hasTv4kProfile: OVERSEERR_TV_4K_PROFILE_ID !== null,
         });
     }
 }
@@ -136,16 +113,22 @@ function buildRequestPayload(
     }
 
     if (OVERSEERR_USE_QUALITY_PROFILE_MAPPING) {
-        const profileId = getMappedProfileId(mediaType, is4k);
+        payload.is4k = false;
 
+        // Leave the profile out for 1080p. Seerr then uses its default profile, or the anime
+        // profile for anime series. A profile sent from here would override the anime one.
+        if (!is4k) {
+            return payload;
+        }
+
+        const profileId = get4kProfileId(mediaType);
         if (profileId === null) {
             return {
                 success: false,
-                error: getMissingProfileError(mediaType, is4k),
+                error: getMissingProfileError(mediaType),
             };
         }
 
-        payload.is4k = false;
         payload.profileId = profileId;
         return payload;
     }
@@ -156,6 +139,25 @@ function buildRequestPayload(
     }
     payload.is4k = true;
     return payload;
+}
+
+/**
+ * Whether 4K requests go to the normal Radarr/Sonarr with a 4K profile, instead of to a
+ * separate 4K server. Seerr then tracks a single status for both qualities.
+ */
+function usesQualityProfileMapping() {
+    return OVERSEERR_USE_QUALITY_PROFILE_MAPPING;
+}
+
+/**
+ * Encode a search query. Seerr also rejects the reserved characters that
+ * encodeURIComponent leaves as they are, such as the "!" in "Mamma Mia!".
+ */
+function encodeSearchQuery(query) {
+    return encodeURIComponent(query).replace(
+        /[!'()*]/g,
+        (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+    );
 }
 
 // Check if Overseerr is configured
@@ -352,6 +354,7 @@ async function createMovieRequest(tmdbId, overseerrUserId, is4k = false, selecte
 
         return {
             success: false,
+            alreadyRequested: error.response?.status === 409,
             error: errorMessage,
         };
     }
@@ -525,7 +528,7 @@ async function search(query, type = "all") {
 
         logger.debug("Searching via Overseerr", {query: normalizedQuery, type});
 
-        const encodedQuery = encodeURIComponent(normalizedQuery);
+        const encodedQuery = encodeSearchQuery(normalizedQuery);
         const response = await api.get(`/api/v1/search?query=${encodedQuery}`);
 
         let results = response.data.results || [];
@@ -656,9 +659,10 @@ async function getTvDetails(tmdbId) {
 /**
  * Get normalized season status list for a TV show
  * @param {string|number} tmdbId - TMDB TV show ID
+ * @param {{is4k?: boolean}} options - is4k reads the status on a separate 4K server
  * @returns {Promise<Array<{seasonNumber:number,status:number,available:boolean,requested:boolean,processing:boolean,partiallyAvailable:boolean}>>}
  */
-async function getTvSeasons(tmdbId) {
+async function getTvSeasons(tmdbId, {is4k = false} = {}) {
     const details = await getTvDetails(tmdbId);
     const rawSeasons = Array.isArray(details?.seasons) ? details.seasons : [];
     const mediaInfoSeasons = Array.isArray(details?.mediaInfo?.seasons)
@@ -674,39 +678,18 @@ async function getTvSeasons(tmdbId) {
             .map((entry) => [entry.seasonNumber, entry.season])
     );
 
-    // Extract season requests from active media requests (exclude declined: status 3)
-    const activeRequests = Array.isArray(details?.mediaInfo?.requests)
-        ? details.mediaInfo.requests.filter((r) => r.status !== 3)
-        : [];
-
-    const requestedSeasonsFromRequests = new Map();
-    for (const req of activeRequests) {
-        if (Array.isArray(req.seasons)) {
-            for (const s of req.seasons) {
-                const sNum = parseOptionalInt(s?.seasonNumber);
-                if (sNum !== null) {
-                    const sStatus = normalizeOverseerrStatus(s?.status ?? req.status);
-                    const isAvailable = sStatus === 5 || s?.status === 5;
-                    const isRequested = sStatus >= 1 && sStatus < 4;
-                    const isProcessing = sStatus === 3 || sStatus === 4;
-
-                    const existing = requestedSeasonsFromRequests.get(sNum) || {
-                        available: false,
-                        requested: false,
-                        processing: false,
-                        status: 0,
-                    };
-
-                    requestedSeasonsFromRequests.set(sNum, {
-                        available: existing.available || isAvailable,
-                        requested: existing.requested || isRequested,
-                        processing: existing.processing || isProcessing,
-                        status: Math.max(existing.status, sStatus),
-                    });
-                }
-            }
-        }
-    }
+    // Seasons that Seerr won't accept again because a request for them is still open. Completed
+    // requests don't count: their seasons may have been deleted since, and mediaInfo knows that.
+    const isActive = (status) =>
+        status !== REQUEST_STATUS.DECLINED && status !== REQUEST_STATUS.COMPLETED;
+    const requests = Array.isArray(details?.mediaInfo?.requests) ? details.mediaInfo.requests : [];
+    const activelyRequestedSeasons = new Set(
+        requests
+            .filter((r) => !!r.is4k === is4k && isActive(r.status))
+            .flatMap((r) => (Array.isArray(r.seasons) ? r.seasons : []))
+            .filter((s) => isActive(s?.status))
+            .map((s) => parseOptionalInt(s?.seasonNumber))
+    );
 
     const seasons = rawSeasons
         .map((season) => {
@@ -714,27 +697,23 @@ async function getTvSeasons(tmdbId) {
             const seasonMediaInfo = seasonNumber !== null
                 ? mediaInfoSeasonsByNumber.get(seasonNumber)
                 : null;
-            const fromRequests = seasonNumber !== null
-                ? requestedSeasonsFromRequests.get(seasonNumber)
-                : null;
+            const hasActiveRequest = activelyRequestedSeasons.has(seasonNumber);
 
-            const fromMediaOrSeason = normalizeOverseerrStatus(
-                season?.status ?? season?.mediaInfo?.status ?? seasonMediaInfo?.status
-            );
-            const fromReqStatus = fromRequests?.status || 0;
-            const explicitStatus = (fromMediaOrSeason >= 2)
-                ? fromMediaOrSeason
-                : (fromReqStatus >= 2 ? fromReqStatus : fromMediaOrSeason);
+            const explicitStatus = is4k
+                ? normalizeOverseerrStatus(seasonMediaInfo?.status4k)
+                : normalizeOverseerrStatus(
+                    season?.status ?? season?.mediaInfo?.status ?? seasonMediaInfo?.status
+                );
 
-            const availableFlag = season?.available === true || season?.mediaInfo?.available === true || fromRequests?.available === true;
+            const availableFlag = season?.available === true || season?.mediaInfo?.available === true;
             const partiallyAvailableFlag =
                 season?.partiallyAvailable === true ||
                 season?.mediaInfo?.partiallyAvailable === true;
-            const requestedFlag = season?.requested === true || season?.mediaInfo?.requested === true || fromRequests?.requested === true;
-            const processingFlag = season?.processing === true || season?.mediaInfo?.processing === true || fromRequests?.processing === true;
+            const requestedFlag = season?.requested === true || season?.mediaInfo?.requested === true || hasActiveRequest;
+            const processingFlag = season?.processing === true || season?.mediaInfo?.processing === true;
 
             let status = explicitStatus;
-            if (!status || status === 1) {
+            if (!status || status === MEDIA_STATUS.UNKNOWN || (status === MEDIA_STATUS.DELETED && hasActiveRequest)) {
                 if (partiallyAvailableFlag) {
                     status = 4;
                 } else if (availableFlag) {
@@ -750,7 +729,7 @@ async function getTvSeasons(tmdbId) {
 
             const available = status === 4 || status === 5 || availableFlag || partiallyAvailableFlag;
             const partiallyAvailable = status === 4 || partiallyAvailableFlag;
-            const requested = (status >= 2 && status < 4) || requestedFlag;
+            const requested = (status >= 2 && status < 4) || (requestedFlag && !available);
             const processing = status === 3 || processingFlag;
 
             return {
@@ -898,28 +877,30 @@ async function createTvRequest(
             errorMessage = "You've reached your request quota";
         }
 
-        return {success: false, error: errorMessage};
+        return {
+            success: false,
+            alreadyRequested: error.response?.status === 409,
+            error: errorMessage,
+        };
     }
 }
 
 /**
- * Get a single request by ID (used for notification polling)
+ * Get a single request by ID
  * @param {string|number} requestId - Overseerr request ID
- * @returns {Promise<Object|null>} Request object or null
+ * @returns {Promise<Object|null>} Request object, or null if the request doesn't exist
+ * @throws When Overseerr can't be reached or returns another error. Callers delete data
+ *   when a request is gone, so an outage must not look like a missing request.
  */
 async function getRequestById(requestId) {
-    if (!api) return null;
+    if (!api) throw new Error("Overseerr is not configured");
 
     try {
         const response = await api.get(`/api/v1/request/${requestId}`);
         return response.data;
     } catch (error) {
         if (error.response?.status === 404) return null;
-        logger.error("Error fetching request by ID", {
-            requestId,
-            error: error.message,
-        });
-        return null;
+        throw error;
     }
 }
 
@@ -984,6 +965,7 @@ async function getRequestProfiles(mediaType) {
 
 module.exports = {
     isConfigured,
+    usesQualityProfileMapping,
     search,
     parseMediaInfo,
     getMediaTitle,
