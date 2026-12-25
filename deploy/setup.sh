@@ -27,7 +27,8 @@ trap 'rm -rf "$tmp"' EXIT
 ssh-keygen -q -t ed25519 -N "" -C github-deploy -f "$tmp/key"
 
 echo "1/4 Setting up $SSH_HOST. It asks for your password there."
-remote_dir=$(ssh "$SSH_HOST" mktemp -d)
+# -T keeps terminal control characters out of the captured output
+remote_dir=$(ssh -T "$SSH_HOST" mktemp -d)
 scp -q "$here/deploy-moviebot.sh" "$here/setup-server.sh" "$SSH_HOST:$remote_dir/"
 ssh -t "$SSH_HOST" "sudo bash $remote_dir/setup-server.sh '$(cat "$tmp/key.pub")'; status=\$?; rm -rf $remote_dir; exit \$status"
 
@@ -44,8 +45,8 @@ if deploy_ssh id >/dev/null 2>&1; then
 fi
 
 echo "3/4 Reading the server's Tailscale address and host key"
-tailscale_ip=$(ssh "$SSH_HOST" tailscale ip -4)
-host_key=$(ssh "$SSH_HOST" cat /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $1, $2}')
+tailscale_ip=$(ssh -T "$SSH_HOST" tailscale ip -4)
+host_key=$(ssh -T "$SSH_HOST" cat /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $1, $2}')
 
 echo "4/4 Storing the secrets in $repo"
 gh secret set DEPLOY_SSH_KEY --repo "$repo" <"$tmp/key"
